@@ -504,10 +504,11 @@ body{counter-reset: h2 paragraph line item list-item}
 
 .md table.table th{
     border-bottom:var(--table-line-width) solid var(--table-line);
-    padding:8px calc(var(--table-column-gap) / 2)
+    padding:8px calc(var(--table-column-gap) / 2);
+    vertical-align:top
 }
 
-.md table.table td{padding:5px calc(var(--table-column-gap) / 2)}
+.md table.table td{padding:5px calc(var(--table-column-gap) / 2);vertical-align:top}
 
 .md table.table th:first-child,.md table.table td:first-child{padding-left:var(--table-edge-padding)}
 .md table.table th:last-child,.md table.table td:last-child{padding-right:var(--table-edge-padding)}
@@ -5203,23 +5204,25 @@ function markdeepToHTML(str, outputMode) {
         return before + '&mdash;' + after;
     });
 
-    // NUMBER x NUMBER: dimensions such as 720x360, 2 x 4, and 3px x 17px. Leave
-    // identifiers such as NukYS1x75u8D and 0xDEADBEEF: the first number follows a
-    // character that is not alphanumeric and starts with 1 through 9, and a number
-    // above 9999 needs whitespace around the x. Leave a number after a keyword such
-    // as hash or id.
-    str = str.rp(/((?:^|[^a-zA-Z0-9])(?:(?:number|key|sku|id|hash|commit|git)[:\*]*[ \t]*)?)([1-9]\d*[a-z]*)([ \t]?)x([ \t]?)(\d+)/gi, function(match, prefix, num1, ws1, ws2, num2) {
-        if (/(?:number|key|sku|id|hash|commit|git)[:\*]*\s*$/i.test(prefix)) {
-            return match;
-        }
-        const hasWhitespace = ws1 || ws2;
-        const n1 = parseInt(num1, 10);
-        const n2 = parseInt(num2, 10);
-        if (!hasWhitespace && (n1 > 9999 || n2 > 9999)) {
-            return match;
-        }
-        return prefix + num1 + ws1 + '&times;' + ws2 + num2;
+    // NUMBER x NUMBER: dimensions such as 720x360, 2 x 4, 3px x 17px, and 3 x 10 x 6. An
+    // expression that a letter, digit, or underscore touches is part of a longer token, so
+    // the identifiers NukYS1x75u8D, A10x14, and 1x5MECZ, and any token whose x sits between
+    // digits, keep their x. Hex is matched first, because its x is the one character of it
+    // that converts.
+    const NUMBER_SOURCE = '\\d+(?:\\.\\d+)?';
+    // A unit is never a lone x, so the operator cannot be read as the unit of a number.
+    const UNIT_SOURCE = '(?:[A-Za-z]{2,3}|[A-WY-Za-wy-z]|\'|")';
+    str = str.rp(/(?<!\w)0x[0-9A-Fa-f]+(?!\w)/g, function (expression) {
+        return '0&times;' + expression.slice(2);
     });
+    str = str.rp(RegExp('(?<!\\w)' + NUMBER_SOURCE + '(?:[xX]' + NUMBER_SOURCE + ')+(?!\\w)', 'g'), function (expression) {
+        return expression.rp(/[xX]/g, '&times;');
+    });
+    str = str.rp(RegExp('(?<!\\w)' + NUMBER_SOURCE + '(?: *' + UNIT_SOURCE + ')?'
+                        + '(?: +[xX] +' + NUMBER_SOURCE + '(?: *' + UNIT_SOURCE + ')?)+(?!\\w)', 'g'),
+        function (expression) {
+            return expression.rp(/ +[xX] +/g, ' &times; ');
+        });
 
     // MINUS: -4 or 2 - 1
     str = str.rp(/([\s\(\[<\|])-(\d)/g, '$1&minus;$2');
