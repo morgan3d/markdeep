@@ -36,6 +36,18 @@
 /**See https://casual-effects.com/markdeep for @license and documentation.
 markdeep2.min.js 2.01 (C) 2015-2026 Morgan McGuire
 highlight.min.js 11.11.1 (C) 2025 Ivan Sagalaev https://highlightjs.org */
+
+/** The part of the highlight.js API that this file calls
+    @typedef {{value: string, language?: string, relevance: number}} HighlightResult
+    @typedef {{getLanguage: (name: string) => object | undefined,
+               highlight: (code: string, options: {language: string, ignoreIllegals: boolean}) => HighlightResult,
+               highlightAuto: (code: string, languageSubset?: string[]) => HighlightResult,
+               registerAliases: (aliases: string, options: {languageName: string}) => void}} HighlightJS */
+
+// The vendored highlight.js at the end of this file assigns this, so that its long
+// lines come after the code an editor shows first. Declare it outside the
+// function below, which the vendored code is outside of.
+let hljs = /** @type {HighlightJS} */ (/** @type {unknown} */ (undefined));
 // The public API object under node, and undefined in a browser.
 const MARKDEEP_NODE_API = (function() {
 'use strict';
@@ -77,19 +89,24 @@ const STROKE_WIDTH = 1.25;
 const DEBUG_VIEW_SOURCE_MENU = false;
 
 /** attribs are optional */
+/** @param {string} tag
+    @param {string} content
+    @param {string} [attribs] */
 function entag(tag, content, attribs) {
     return '<' + tag + (attribs ? ' ' + attribs : '') + '>' + content + '</' + tag + '>';
 }
 
 
+/** @param {string} fontStack */
 function measureFontSize(fontStack) {
     try {
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d');
+        if (ctx === null) { return 10; }
         ctx.font = '10pt ' + fontStack;
         return ctx.measureText("M").width;
-    } catch (e) {
-        // Needed for Firefox include...canvas doesn't work for some reason
+    } catch {
+        // Canvas does not work in a Firefox include; 10 is the fallback width in pixels
         return 10;
     }
 }
@@ -239,6 +256,8 @@ const ROOT_STYLESHEET = entag('style', `@layer md.base, md.group, md.element;
 }
 
 @media print{:root{color-scheme:only light}}
+@media print and (orientation:landscape){:root{--content-max-width:100%}}
+@media print{:root{zoom:0.85}}
 }`);
 
 /** You can embed your own stylesheet AFTER the <script> tags in your
@@ -366,7 +385,7 @@ body{counter-reset: h2 paragraph line item list-item}
 .md .scrollable>.scrollbar>div{height:1px}
 .md .scrollable>.scrollbar::-webkit-scrollbar{height:12px}
 .md .scrollable>.scrollbar::-webkit-scrollbar-thumb{background:var(--line-number-color);border-radius:6px}
-@media print{.md .scrollable{width:auto;margin-inline:0;overflow-x:visible}.md .scrollable.barred{overflow:visible}.md .scrollable.barred>:first-child{translate:none}.md .scrollable>.scrollbar{display:none}}
+@media print{.md .scrollable{overflow-x:visible}.md .scrollable.barred{overflow:visible}.md .scrollable.barred>:first-child{translate:none}.md .scrollable>.scrollbar{display:none}}
 
 .md pre.listing .linenumbers span.line:before{width:30px;margin-left:-28px;font-size:80%;text-align:right;counter-increment:line;content:counter(line);display:inline-block;padding-right:13px;margin-right:8px;color:var(--line-number-color)}
 
@@ -460,7 +479,7 @@ body{counter-reset: h2 paragraph line item list-item}
 .md svg.diagram text.diagram-text.center{text-anchor:middle}
 .md svg.diagram text.diagram-text.right{text-anchor:end}
 
-@media print{@page{margin:1in 5mm;transform: scale(150%)}}
+@media print{@page{margin:10mm}}
 
 /* pagebreak hr */
 @media print{.md .pagebreak{page-break-after:always;visibility:hidden}}
@@ -541,7 +560,7 @@ body{counter-reset: h2 paragraph line item list-item}
 .md dl>table dd,.md dl>table dd>p:first-child{margin-top:0}
 
 .md code{page-break-inside:avoid}
-@media print{.md .listing code{white-space:pre-wrap}.md pre.listing{resize:none;width:auto;max-width:none;left:auto;translate:none}.md center.wide{width:auto;margin-inline:0}}
+@media print{.md .listing code{white-space:pre-wrap}.md pre.listing{resize:none}}
 
 .md .endnote{font-size:13px;line-height:15px;padding-left:10px;text-indent:-10px}
 
@@ -1545,6 +1564,8 @@ const CATALAN = {
     }
 };
  
+/** An option name from the page's `markdeepOptions` indexes this, so a key is any string and
+    a miss is undefined, which `getOption` reports as an illegal option. */
 const DEFAULT_OPTIONS = {
     mode:               'markdeep',
     detectMath:         true,
@@ -1596,13 +1617,14 @@ const DEFAULT_OPTIONS = {
 
 // document.currentScript is set only while this script first runs, so read these at load.
 // RENDERER_DIRECTORY is the value of `$markdeep`, with no trailing '/'.
-const RENDERER_DIRECTORY = (IN_BROWSER && document.currentScript) ? new URL('.', document.currentScript.src).href.slice(0, -1) : '';
+const RENDERER_DIRECTORY = (IN_BROWSER && document.currentScript) ? new URL('.', /** @type {HTMLScriptElement} */ (document.currentScript).src).href.slice(0, -1) : '';
 const THEME_SRC = (IN_BROWSER && document.currentScript) ? document.currentScript.dataset.theme : undefined;
 
 
 // See http://www.i18nguy.com/unicode/language-identifiers.html and
 // https://www.loc.gov/standards/iso639-2/php/code_list.php for keys.
 const ENGLISH = {name: 'English', keyword:{}};
+/** @type {Record<string, {name: string, keyword: Record<string, string>}>} */
 const LANG_TABLE = {
     en: ENGLISH,        
     ru: RUSSIAN,
@@ -1634,7 +1656,7 @@ const LANG_TABLE = {
 };
 
 if (IN_BROWSER) {
-    [].slice.call(document.getElementsByTagName('meta')).forEach(function(elt) {
+    toArray(document.getElementsByTagName('meta')).forEach(function(elt) {
         const att = elt.getAttribute('lang');
         if (att) {
             const lang = LANG_TABLE[att];
@@ -1699,9 +1721,7 @@ const NODE_OPTIONS = [];
 const max = Math.max;
 const min = Math.min;
 const abs = Math.abs;
-const sign = Math.sign || function (x) {
-    return ( +x === x ) ? ((x === 0) ? x : (x > 0) ? 1 : -1) : NaN;
-};
+const sign = Math.sign;
 
 
 /** The merged options: the page's markdeepOptions array in the browser, the defaults under node */
@@ -1711,6 +1731,8 @@ function optionsStore() {
 
 
 /** Get an option, or return the corresponding value from DEFAULT_OPTIONS */
+/** @param {string} key
+    @param {string} [key2] */
 function option(key, key2) {
     const store = optionsStore();
     if (store && (store[key] !== undefined)) {
@@ -1720,25 +1742,26 @@ function option(key, key2) {
             if (val !== undefined) {
                 return val;
             } else {
-                return DEFAULT_OPTIONS[key][key2];
+                return /** @type {Record<string, any>} */ (DEFAULT_OPTIONS)[key][key2];
             }
         } else {
             return store[key];
         }
-    } else if (DEFAULT_OPTIONS[key] !== undefined) {
+    } else if (/** @type {Record<string, any>} */ (DEFAULT_OPTIONS)[key] !== undefined) {
         if (key2) {
-            return DEFAULT_OPTIONS[key][key2];
+            return /** @type {Record<string, any>} */ (DEFAULT_OPTIONS)[key][key2];
         } else {
-            return DEFAULT_OPTIONS[key];
+            return /** @type {Record<string, any>} */ (DEFAULT_OPTIONS)[key];
         }
     } else {
-        console.warn('Illegal option: "' + key + '"');
+        console.error('Illegal option: "' + key + '"');
         return undefined;
     }
 }
 
 
 /** The URL of `name` in the theme directory */
+/** @param {string} name */
 function themeFileURL(name) {
     return new URL(name, option('docToThemePath') || location.href).href;
 }
@@ -1760,6 +1783,9 @@ function setURLVariables() {
 
 /** Expand `$name` directly after each `](` in `line`, except inside inline code. `lineNumber`
     is the document line for the error on an unknown `name`. */
+/** @param {string} line
+    @param {Record<string, string>} table
+    @param {number} lineNumber */
 function expandURLVariables(line, table, lineNumber) {
     return line.rp(/(`+)[^`\n]*?\1|\]\(\$([^\/)#?\s]*)/g, function (match, ticks, name) {
         if (ticks !== undefined) {
@@ -1783,6 +1809,7 @@ function themeStylesheetLinks() {
 
 
 // For an unlisted extension, omit the type and let the browser detect it.
+/** @type {Record<string, string>} */
 const FAVICON_TYPE_TABLE = {
     ico:  'image/x-icon',
     png:  'image/png',
@@ -1808,14 +1835,17 @@ function faviconLink() {
 
 
 /** An empty div for a theme to style. `place` is 'before', 'after', 'start', or 'end'. */
-function decoration(place) {
+/** @param {string} place */
+function decorationHTML(place) {
     return "<div class='decoration " + place + "'></div>";
 }
 
 const DECORATION_REGEXP = /<div class='decoration [a-z]+'><\/div>/g;
 
 
-// The 'auto' alignment of a site element that has content
+// The 'auto' alignment of a site element that has content. An id absent from this table has
+// no 'auto' alignment, and `listLayout` falls back to 'tree'.
+/** @type {Record<string, string>} */
 const AUTO_ALIGN = {site_nav: 'left'};
 
 
@@ -1826,7 +1856,9 @@ let overviewHasEntries = true;
 /** Show a site element with content at its alignment, and hide it otherwise. 'auto' puts
     main_nav on the side that site_nav does not use, and hides it when the overview has
     no entries. */
-function alignment(id) {
+/** @param {string} id
+    @returns {string} */
+function elementAlignment(id) {
     // Show the site header and footer, which have fixed positions, only when they have content
     if ((id === 'site_header') || (id === 'site_footer')) {
         return option(id, 'content') ? 'fixed' : 'none';
@@ -1837,7 +1869,7 @@ function alignment(id) {
 
     if (id === 'main_nav') {
         if (! overviewHasEntries) { return 'none'; }
-        return (alignment('site_nav') === 'none') ? 'left' : 'right';
+        return (elementAlignment('site_nav') === 'none') ? 'left' : 'right';
     }
 
     return option(id, 'content') ? AUTO_ALIGN[id] : 'none';
@@ -1845,21 +1877,26 @@ function alignment(id) {
 
 
 // The 'auto' layout of a leading list at each alignment
+/** @type {Record<string, string>} */
 const AUTO_LAYOUT = {top: 'menu', bottom: 'cols', left: 'tree', right: 'tree'};
 
 
 // The 'auto' layout of the site header and footer, which have no alignment
+/** @type {Record<string, string>} */
 const FIXED_POSITION_LAYOUT = {site_header: 'menu', site_footer: 'cols'};
 
 
 /** Lay out an element with no alignment as a tree */
+/** @param {string} id */
 function listLayout(id) {
     const layout = option(id, 'layout');
     if (layout !== 'auto') { return layout; }
-    return FIXED_POSITION_LAYOUT[id] || AUTO_LAYOUT[alignment(id)] || 'tree';
+    return FIXED_POSITION_LAYOUT[id] || AUTO_LAYOUT[elementAlignment(id)] || 'tree';
 }
 
 
+/** @param {string} url
+    @param {string} [tag] */
 function maybeShowLabel(url, tag) {
     if (option('showLabels')) {
         // Escape the no-break spaces so that they are visible in the source
@@ -1872,12 +1909,14 @@ function maybeShowLabel(url, tag) {
 
 
 // Returns the localized version of word, defaulting to the word itself
+/** @param {string} word */
 function keyword(word) {
     return option('lang').keyword[word] || option('lang').keyword[word.toLowerCase()] || word;
 }
 
 
 /** Converts <>&" to their HTML escape sequences */
+/** @param {unknown} str */
 function escapeHTMLEntities(str) {
     return String(str).rp(/&/g, '&amp;').rp(/</g, '&lt;').rp(/>/g, '&gt;').rp(/"/g, '&quot;');
 }
@@ -1887,6 +1926,7 @@ function escapeHTMLEntities(str) {
     the document, before the browser processed it as HTML. There is no
     way in an HTML document to distinguish an entity that was entered
     as an entity. */
+/** @param {string} str */
 function unescapeHTMLEntities(str) {
     // Process &amp; last so that we don't recursively unescape
     // escaped escape sequences.
@@ -1901,6 +1941,7 @@ function unescapeHTMLEntities(str) {
 }
 
 
+/** @param {string} str */
 function removeHTMLTags(str) {
     return str.rp(/<.*?>/g, '');
 }
@@ -1909,6 +1950,7 @@ function removeHTMLTags(str) {
 
 /** "The Exit Codes (all)" becomes "exit_codes_all". Drop the articles unless the text is
     only articles. markdeep2.py has the same function. */
+/** @param {string} text */
 function mangle(text) {
     let s = text.toLowerCase().rp(/[^\p{L}\p{N}_\s]/gu, '');
     const withoutArticles = s.rp(/(^|\s)(?:the|an|a)(?=\s|$)/g, '$1');
@@ -1916,16 +1958,23 @@ function mangle(text) {
     return encodeURI(s.trim().rp(/\s+/g, '_'));
 }
 
+// The anchor suffix of an API name for the character after it. A section anchor marks a
+// template; an API definition link names a template with no suffix.
+/** @type {Object<string, string>} */
+const API_SUFFIX = {'<': '-template', '(': '-fcn', '[': '-array'};
+/** @type {Object<string, string>} */
+const API_LINK_SUFFIX = {'<': '', '(': '-fcn', '[': '-array'};
+
 /** "foo(x, y)" becomes "foo-fcn" and "bar[i]" becomes "bar-array", so that the anchor
     does not change with the arguments */
+/** @param {string} text */
 function mangleCode(text) {
     // Extract just the identifier part and what follows
     const match = text.match(/^([A-Za-z_][A-Za-z_\.0-9:\->]*)([\(\[<])/);
     if (match) {
         const name = match[1];
         const next = match[2];
-        const suffix = next === '<' ? '-template' : next === '(' ? '-fcn' : next === '[' ? '-array' : next;
-        return mangle(name) + suffix;
+        return mangle(name) + API_SUFFIX[next];
     }
     // No special syntax, just mangle normally
     return mangle(text);
@@ -1935,6 +1984,7 @@ function mangleCode(text) {
 /** The visible text of a heading's source. It equals the heading's textContent in the
     browser, so headerAnchor() matches the rendered document. mangle() removes the math
     delimiters that remain. */
+/** @param {string} source */
 function plainTitleText(source) {
     return source.
         rp(/⟨L:\d+⟩/g, '').
@@ -1950,12 +2000,14 @@ function plainTitleText(source) {
 // A theme `style` key is one of these names, so that the DOM can change without breaking
 // themes. STYLE_GROUPS rules go in an earlier cascade layer, so a STYLE_ELEMENTS rule
 // overrides its group.
+/** @type {Record<string, string>} */
 const STYLE_GROUPS = {
     heading: '.md h1,.md h2,.md h3,.md h4,.md h5,.md h6,' +
              '.md .nonumberh1,.md .nonumberh2,.md .nonumberh3,' +
              '.md .nonumberh4,.md .nonumberh5,.md .nonumberh6'
 };
 
+/** @type {Record<string, string>} */
 const STYLE_ELEMENTS = {
     // Prose
     body:            'body.md',
@@ -2022,6 +2074,7 @@ const STYLE_ELEMENTS = {
 
 // A shorthand resets the longhands it omits and undoes the default stylesheet, so reject
 // it and suggest these longhands.
+/** @type {Record<string, string>} */
 const STYLE_SHORTHANDS = {
     font:            'fontFamily, fontSize, fontWeight, fontStyle, or lineHeight',
     border:          'borderColor, borderWidth, or borderStyle',
@@ -2062,17 +2115,22 @@ const HUE_RESISTANCE = [{degrees:  30, resistance: 0.68},   // red
                         {degrees: 315, resistance: 0.57}];  // purple
 
 
+/** @param {number} channel */
 function srgbToLinear(channel) {
     return (channel <= 0.04045) ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
 }
 
 
+/** @param {number} channel */
 function linearToSrgb(channel) {
     return (channel <= 0.0031308) ? 12.92 * channel : 1.055 * Math.pow(channel, 1 / 2.4) - 0.055;
 }
 
 
-/** Ottosson's published matrices */
+/** @typedef {{lightness: number, chroma: number, hue: number}} Oklch */
+
+/** Ottosson's published matrices
+    @param {number[]} rgb */
 function rgbToOklch(rgb) {
     const red = srgbToLinear(rgb[0]), green = srgbToLinear(rgb[1]), blue = srgbToLinear(rgb[2]);
     const long   = Math.cbrt(0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue);
@@ -2088,6 +2146,7 @@ function rgbToOklch(rgb) {
 
 
 /** OKLCH to sRGB in [0,1], unclamped so that the caller can test the gamut. */
+/** @param {Oklch} lch */
 function oklchToRgb(lch) {
     const a = lch.chroma * Math.cos(lch.hue);
     const b = lch.chroma * Math.sin(lch.hue);
@@ -2103,6 +2162,8 @@ function oklchToRgb(lch) {
 
 /** The largest in-gamut chroma at this lightness and hue, by binary search. The sRGB
     gamut boundary has no closed form in OKLCH. */
+/** @param {number} lightness
+    @param {number} hue */
 function maxChroma(lightness, hue) {
     let low = 0, high = 0.45;
     for (let i = 0; i < 24; ++i) {
@@ -2115,12 +2176,14 @@ function maxChroma(lightness, hue) {
 }
 
 
+/** @param {number[]} rgb */
 function relativeLuminance(rgb) {
     return 0.2126 * srgbToLinear(rgb[0]) + 0.7152 * srgbToLinear(rgb[1]) + 0.0722 * srgbToLinear(rgb[2]);
 }
 
 
 /** Normalized CIE L*, the coordinate of the mirror */
+/** @param {number[]} rgb */
 function cieLightness(rgb) {
     const luminance = relativeLuminance(rgb);
     return ((luminance > 0.008856) ? 116 * Math.cbrt(luminance) - 16 : 903.3 * luminance) / 100;
@@ -2129,6 +2192,8 @@ function cieLightness(rgb) {
 
 /** Clamp the chroma at each lightness, so that CIE L* increases with lightness and the
     search in deriveColor() converges */
+/** @param {number} lightness
+    @param {Oklch} source */
 function colorAtLightness(lightness, source) {
     const chroma = Math.min(source.chroma, maxChroma(lightness, source.hue));
     return oklchToRgb({lightness: lightness, chroma: chroma, hue: source.hue}).
@@ -2137,6 +2202,7 @@ function colorAtLightness(lightness, source) {
 
 
 /** Interpolate between the two HUE_RESISTANCE entries on either side of `hue` */
+/** @param {number} hue */
 function hueResistance(hue) {
     const degrees = ((hue * 180 / Math.PI) % 360 + 360) % 360;
     for (let i = 0; i < HUE_RESISTANCE.length; ++i) {
@@ -2153,8 +2219,10 @@ function hueResistance(hue) {
 
 /** Parse with a canvas, which accepts every CSS color syntax that the browser does.
     Return null when the two fill colors differ, which means `text` is invalid. */
+/** @param {string} text */
 function parseCSSColor(text) {
     const context = document.createElement('canvas').getContext('2d');
+    if (context === null) { throw new Error('canvas 2D context unavailable'); }
     context.fillStyle = '#000';
     context.fillStyle = text;
     const black = context.fillStyle;
@@ -2174,6 +2242,7 @@ function parseCSSColor(text) {
 }
 
 
+/** @param {number[]} rgb */
 function formatHex(rgb) {
     return '#' + rgb.map(function (channel) {
         return Math.max(0, Math.min(255, Math.round(channel * 255))).toString(16).padStart(2, '0');
@@ -2182,6 +2251,7 @@ function formatHex(rgb) {
 
 
 /** The color for the other scheme, or null for an unrecognized color */
+/** @param {string} text */
 function deriveColor(text) {
     const rgb = parseCSSColor(text);
     if (! rgb) { return null; }
@@ -2209,6 +2279,8 @@ function deriveColor(text) {
 
 /** Replace each `auto` arm of a light-dark() with the color derived from the other arm.
     `auto` is invalid CSS, so the browser discards an unprocessed value. */
+/** @param {string | number} value
+    @param {string} name */
 function resolveColorSchemePairs(value, name) {
     if (typeof value !== 'string') { return value; }
 
@@ -2253,6 +2325,7 @@ function resolveColorSchemePairs(value, name) {
 
 
 /** camelCase to dashed. A key that starts with `--` is a custom property and stays as written. */
+/** @param {string} key */
 function cssPropertyName(key) {
     return key.startsWith('--') ? key : key.rp(/[A-Z]/g, function (letter) {
         return '-' + letter.toLowerCase();
@@ -2261,11 +2334,13 @@ function cssPropertyName(key) {
 
 
 /** Report and skip each shorthand property */
+/** @param {Record<string, string | number>} block
+    @param {string} name */
 function styleDeclarations(block, name) {
     let text = '';
 
     for (const key in block) {
-        if (STYLE_SHORTHANDS.hasOwnProperty(key)) {
+        if (Object.prototype.hasOwnProperty.call(STYLE_SHORTHANDS, key)) {
             console.error('markdeepOptions.style.' + name + ': `' + key +
                           '` is a CSS shorthand, which would reset the longhands it does not ' +
                           'mention. Use ' + STYLE_SHORTHANDS[key] + ' instead.');
@@ -2289,9 +2364,9 @@ function styleStylesheet() {
         const declarations = styleDeclarations(style[name], name);
         if (declarations.length === 0) { continue; }
 
-        if (STYLE_GROUPS.hasOwnProperty(name)) {
+        if (Object.prototype.hasOwnProperty.call(STYLE_GROUPS, name)) {
             groupText += STYLE_GROUPS[name] + '{' + declarations + '}\n';
-        } else if (STYLE_ELEMENTS.hasOwnProperty(name)) {
+        } else if (Object.prototype.hasOwnProperty.call(STYLE_ELEMENTS, name)) {
             elementText += STYLE_ELEMENTS[name] + '{' + declarations + '}\n';
         } else {
             // Report an unknown name, because its rule would be invisible to the author
@@ -2319,7 +2394,9 @@ function styleStylesheet() {
     its stylesheet. Resolve each `fontFaces` src against the theme directory, because the
     browser resolves an injected <style> against the document. */
 function fontStylesheet() {
+    /** @type {string[]} */
     const sheets = option('fontStylesheets') || [];
+    /** @type {Record<string, string>[]} */
     const faces = option('fontFaces') || [];
 
     const links = sheets.map(function (href) {
@@ -2342,13 +2419,13 @@ function fontStylesheet() {
 /** A media query cannot read a CSS variable, so compute the pane widths here. A theme
     that changes --nav-size must restate these rules. */
 function pageStructureStylesheet() {
-    const siteAlign = alignment('site_nav');
-    const mainAlign = alignment('main_nav');
+    const siteAlign = elementAlignment('site_nav');
+    const mainAlign = elementAlignment('main_nav');
     const sitePane = (siteAlign === 'left') || (siteAlign === 'right');
     const mainPane = (mainAlign === 'left') || (mainAlign === 'right');
 
     const used = ['site_header', 'site_nav', 'site_footer', 'main_nav'].some(function (id) {
-        const align = alignment(id);
+        const align = elementAlignment(id);
         return (align !== 'none') && (align !== 'inset');
     });
 
@@ -2460,7 +2537,9 @@ const GENERATOR_REGEXP = /<script\b[^>]*\btype\s*=\s*(['"])generator\1[^>]*>([\s
     each block runs as a script element, so a helper defined in one generator is
     available to later ones. Keep the text that a generator wrote before it threw, and
     render the rest of the document. */
+/** @param {string} str */
 function runGenerators(str) {
+    /** @type {string[] | null} */
     let textArray = null;
 
     // Treat a generator in a code fence or code span as text. Match against the
@@ -2471,10 +2550,10 @@ function runGenerators(str) {
     const regexp       = RegExp(GENERATOR_REGEXP.source, 'gi');
     const partArray    = [];
     let lastIndex    = 0;
-    let match;
 
     // Define markdeep_write in a browser, which runs generators as script elements
     if (IN_BROWSER) {
+        /** @param {string} text */
         window.markdeep_write = function (text) {
             if (textArray === null) {
                 throw new Error('markdeep_write was called outside a <script type="generator"> block');
@@ -2483,7 +2562,8 @@ function runGenerators(str) {
         };
     }
 
-    while ((match = regexp.exec(fenceBlanked)) !== null) {
+    for (let match = regexp.exec(fenceBlanked); match !== null;
+         match = regexp.exec(fenceBlanked)) {
         if (spanBlanked.charAt(match.index) === ' ') {
             regexp.lastIndex = match.index + 1;
             continue;
@@ -2492,7 +2572,8 @@ function runGenerators(str) {
         partArray.push(str.ss(lastIndex, match.index));
 
         const whole = str.ss(match.index, regexp.lastIndex);
-        const body  = /^<script[^>]*>([\s\S]*)<\/script\s*>$/i.exec(whole)[1];
+        // whole is a GENERATOR_REGEXP match outside code fences, so this pattern matches it
+        const body  = /** @type {RegExpExecArray} */ (/^<script[^>]*>([\s\S]*)<\/script\s*>$/i.exec(whole))[1];
 
         textArray = [];
 
@@ -2501,7 +2582,7 @@ function runGenerators(str) {
         const scriptElement = document.createElement('script');
         scriptElement.textContent = body;
         document.head.appendChild(scriptElement);
-        scriptElement.parentNode.removeChild(scriptElement);
+        document.head.removeChild(scriptElement);
 
         partArray.push(textArray.join(''));
         textArray = null;
@@ -2516,6 +2597,7 @@ function runGenerators(str) {
 
 /** Escape each plaintext tag outside code, because the browser would render the rest
     of the page as raw text. Leave a tag in code for the listing escape. */
+/** @param {string} str */
 function escapePlaintextTags(str) {
     const codeBlanked = blankCodeText(str);
 
@@ -2530,6 +2612,7 @@ function escapePlaintextTags(str) {
 
 /** Replace each script under `root` with a created copy, because the browser runs a
     created script element and skips one inserted through innerHTML */
+/** @param {Element} root */
 function activateScripts(root) {
     toArray(root.getElementsByTagName('script')).forEach(function (inertScript) {
         const liveScript = document.createElement('script');
@@ -2539,7 +2622,8 @@ function activateScripts(root) {
         });
         liveScript.textContent = inertScript.textContent;
 
-        inertScript.parentNode.replaceChild(liveScript, inertScript);
+        // A script found under root has a parent
+        /** @type {Node} */ (inertScript.parentNode).replaceChild(liveScript, inertScript);
     });
 }
 
@@ -2548,6 +2632,11 @@ function activateScripts(root) {
     Find the specified delimiterRegExp used as a quote (e.g., *foo*)
     and replace it with the HTML tag and optional attributes.
 */
+/** @param {string} string
+    @param {RegExp} delimiterRegExp
+    @param {string} tag
+    @param {string} [attribs]
+    @param {(fullString: string, afterOffset: number, content: string, delim: string, offset: number, match: string) => boolean} [skipCallback] */
 function replaceMatched(string, delimiterRegExp, tag, attribs, skipCallback) {
     // The replace callback receives the match, groups 1 through 4, the offset, and the
     // string. Group 4 is the last continuation line of the content.
@@ -2585,6 +2674,7 @@ function replaceMatched(string, delimiterRegExp, tag, attribs, skipCallback) {
 
 // This data structure maps caption types [by localized name] to a count of how many of
 // that type of object exist.
+/** @type {Record<string, number>} */
 const refCounter = {};
 
 // refTable['type_symbolicName'] = {number: number to link to}
@@ -2592,12 +2682,15 @@ const refCounter = {};
 const refTable = {};
 
 // Processes Figure|Diagram|Table|Listing captions and returns the anchor tag with the numbered caption
+/** @param {string} caption
+    @param {(s: string) => string} protect */
 function createTarget(caption, protect){
     const pattern = RegExp("\\[?(?<type>"+ keyword('figure') + '|' + keyword('table') + '|' + keyword('listing') + '|' + keyword('diagram') + ')' + /\s+\[(?<ref>.+?)\]:(?<text>[\s\S]*[^\]])\]?/.source, 'im');
     const match = caption.match(pattern);
     if (match) {
-        const type = match.groups['type'].toLowerCase();
-        const _ref = match.groups['ref'];
+        const groups = /** @type {Record<string, string>} */ (match.groups);
+        const type = groups['type'].toLowerCase();
+        const _ref = groups['ref'];
         // Increment the counter
         const count = refCounter[type] = (refCounter[type] | 0) + 1;
         const ref = type + '_' + mangle(_ref.toLowerCase().trim());
@@ -2608,7 +2701,7 @@ function createTarget(caption, protect){
         return  {
             target: protect(entag('a', '&nbsp;', protect('class="target" name="' + ref + '"'))),
             caption: entag('b', type[0].toUpperCase() + type.ss(1) + '&nbsp;' + count + ':', protect('style="font-style:normal;"') +
-            maybeShowLabel(_ref)) + match.groups['text']
+            maybeShowLabel(_ref)) + groups['text']
         };
         
     } else {
@@ -2624,6 +2717,7 @@ const TABLE_ROW_SOURCE       = /(?:\n[ \t]*(?:(?:\|?[^\n|]+?(?:\|[^\n|]+?)+\|?)|
 const TABLE_SEPARATOR_SOURCE = /\n[ \t]*(?:(?:\|? *\:?-+\:?(?: *\| *\:?-+\:?)+ *\|?|)|\|[\:-]+\|)(?=\n)/.source;
 const TABLE_CAPTION_SOURCE   = /\n[ \t]*\[[^\n\|]+\][ \t]*(?=\n)/.source;
 
+/** @param {string} row */
 function trimTableRowEnds(row) {
     // Keep a trailing \|, which is an escaped pipe in the last cell
     return row.trim().rp(/^\||(?<!\\)\|$/g, '');
@@ -2631,17 +2725,24 @@ function trimTableRowEnds(row) {
 
 /** Split a table row at its column bars. A pipe written \| is cell content; keep the
     escape so that a round trip through generateMarkdownTable is lossless. */
+/** @param {string} row */
 function splitTableRow(row) {
     return trimTableRowEnds(row).split(/ *(?<!\\)\| */);
 }
+
+/** @typedef {{headerRow: string[], alignRow: ('L'|'C'|'R'|'X')[], data: string[][],
+               caption: string | undefined, sourceRowCount: number}} Table */
 
 /** Public API (window.markdeep.parseTable). The result is
     undefined for a malformed table, else {headerRow, alignRow, data, caption,
     sourceRowCount}, the field vocabulary of extractTable. Rows are arrays of
     cell source text. Each alignRow entry is 'L', 'C', 'R', or 'X' (unspecified,
     rendered left). An edge cell implied by a bar the separator row lacks is
-    '&nbsp;'. caption is bracket-stripped. sourceRowCount includes the
+    '&nbsp;'. caption is bracket-stripped, or undefined when the table has none.
+    sourceRowCount includes the
     separator and sizes longtable. */
+/** @param {string} tableSource
+    @returns {Table | undefined} */
 function parseTable(tableSource) {
     if (tableSource[0] !== '\n') { tableSource = '\n' + tableSource; }
     if (tableSource[tableSource.length - 1] !== '\n') { tableSource += '\n'; }
@@ -2657,6 +2758,7 @@ function parseTable(tableSource) {
     // Skip the bogus leading row
     const startRow = (rowArray[0] === '') ? 1 : 0;
 
+    /** @type {string | undefined} */
     let caption = rowArray[rowArray.length - 1].trim();
     // Reject a caption with a bar, as TABLE_CAPTION_SOURCE does, so that a data row that
     // opens with a link and closes with a bracketed reference stays a row
@@ -2669,11 +2771,20 @@ function parseTable(tableSource) {
     }
 
     // Parse the separator row for left/center/right-indicating colons
+    /** @type {('L'|'C'|'R'|'X')[]} */
     const alignRow = [];
     trimTableRowEnds(rowArray[startRow + 1]).rp(/:?-+:?/g, function (colonMatch) {
         const left = (colonMatch[0] === ':');
         const right = (colonMatch[colonMatch.length - 1] === ':');
-        alignRow.push((left && right) ? 'C' : (right ? 'R' : (left ? 'L' : 'X')));
+        if (left && right) {
+            alignRow.push('C');
+        } else if (right) {
+            alignRow.push('R');
+        } else if (left) {
+            alignRow.push('L');
+        } else {
+            alignRow.push('X');
+        }
         return colonMatch;
     });
 
@@ -2681,6 +2792,7 @@ function parseTable(tableSource) {
     const hasLeadingBar  = separator[0] === '|';
     const hasTrailingBar = separator[separator.length - 1] === '|';
 
+    /** @param {string} rowText */
     function splitCells(rowText) {
         let row = rowText.trim();
 
@@ -2715,13 +2827,22 @@ function parseTable(tableSource) {
     };
 }
 
+// The CSS text-align of each separator row alignment. An unmarked column is left aligned.
+const TEXT_ALIGN = {L: 'left', C: 'center', R: 'right', X: 'left'};
+
+/** @param {Table} table
+    @param {(s: string) => string} protect */
 function tableToHTML(table, protect) {
+    /** @type {string[]} */
     const columnStyle = [];
     for (let c = 0; c < table.alignRow.length; ++c) {
         const align = table.alignRow[c];
-        columnStyle.push(protect(' style="text-align:' +
-            ((align === 'C') ? 'center' : ((align === 'R') ? 'right' : 'left')) + '"'));
+        columnStyle.push(protect(' style="text-align:' + TEXT_ALIGN[align] + '"'));
     }
+
+    /** @param {string[]} cellArray
+
+        @param {string} tag */
 
     function rowToHTML(cellArray, tag) {
         let content = '<' + tag + ' ' + columnStyle[0] + '> ';
@@ -2754,10 +2875,12 @@ function tableToHTML(table, protect) {
         }
     }
 
-    return entag('div', decoration('start') + result + decoration('end'), "class='table'");
+    return entag('div', decorationHTML('start') + result + decorationHTML('end'), "class='table'");
 }
 
 /** Maruku ("github")-style tables */
+/** @param {string} s
+    @param {(s: string) => string} protect */
 function replaceTables(s, protect) {
     const TABLE_REGEXP = new RegExp(TABLE_ROW_SOURCE + TABLE_SEPARATOR_SOURCE +
                                   TABLE_ROW_SOURCE + '+(' + TABLE_CAPTION_SOURCE + ')?', 'g');
@@ -2772,6 +2895,8 @@ function replaceTables(s, protect) {
 }
 
 
+/** @param {string} s
+    @param {(s: string) => string} protect */
 function replaceLists(s, protect) {
     // Identify task list bullets in a few patterns and reformat them to a standard format for
     // easier processing.
@@ -2813,7 +2938,6 @@ function replaceLists(s, protect) {
         // Check if next line starts with a list marker (accounting for indentation)
         const nextIsListItem = listItemRegex.test(nextLine);
         const currentIsBlank = blankLineRegex.test(line);
-        const currentIsIndented = /^[ \t]+/.test(line);
 
         if (currentIsListItem) {
             inListBlock = true;
@@ -2845,9 +2969,11 @@ function replaceLists(s, protect) {
 
     let keepGoing = true;
 
+    /** @type {Record<string, string>} */
     const ATTRIBS = {'+': protect('class="plus"'), '-': protect('class="minus"'), '*': protect('class="asterisk"'),
                     '☑': protect('class="checked_box"'), '☐': protect('class="unchecked_box"'),
                     '▸': protect('class="collapsible"')};
+    /** @type {Record<string, string>} */
     const NUMBER_ATTRIBS = {'': protect('class="number"'),
                             '☑': protect('class="number checked_box"'), '☐': protect('class="number unchecked_box"')};
 
@@ -2855,11 +2981,15 @@ function replaceLists(s, protect) {
     // than the first line. So, if that case is found, re-run the regexp.
     while (keepGoing) {
         keepGoing = false;
-        s = s.rp(LIST_BLOCK_REGEXP, function (match, prefix, block) {
+        s = s.rp(LIST_BLOCK_REGEXP, function (_match, prefix, block) {
             let result = prefix;
             
-            // Contains {indentLevel, tag}
+            /** One nesting level of the list stack; the sentinel level has no tag.
+                @typedef {{indentLevel: number, tag?: string, disclosure?: boolean,
+                           indentChars?: string}} ListLevel */
+            /** @type {ListLevel[]} */
             const stack = [];
+            /** @type {ListLevel | undefined} */
             let current = {indentLevel: -1};
 
             // <summary> closes before the nested list it discloses, and the
@@ -2875,7 +3005,7 @@ function replaceLists(s, protect) {
                var s = '[';
                stack.forEach(function(v) { s += v.indentLevel + ', '; });
                } */
-            block.split('\n').forEach(function (line) {
+            block.split('\n').forEach(/** @param {string} line */ function (line) {
                 const trimmed     = line.rp(/^\s*/, '');
                 
                 let indentLevel = line.length - trimmed.length;
@@ -2886,7 +3016,7 @@ function replaceLists(s, protect) {
                 attribs = attribs || NUMBER_ATTRIBS[trimmed.rp(/^\d+\.[ \t]+([☑☐]?).*/, '$1')];
                 const isOrdered   = /^\d+\.[ \t]/.test(trimmed);
                 const isBlank     = trimmed === '';
-                const start       = isOrdered ? ' ' + protect('start=' + trimmed.match(/^\d+/)[0]) : '';
+                const start       = isOrdered ? ' ' + protect('start=' + /** @type {RegExpMatchArray} */ (trimmed.match(/^\d+/))[0]) : '';
 
                 if (isOrdered || isUnordered) {
                     // Add the indentation for the bullet itself
@@ -2988,6 +3118,8 @@ function replaceLists(s, protect) {
 
   Multiple events per date are permitted.
 */
+/** @param {string} str
+    @param {(s: string) => string} protect */
 function replaceScheduleLists(str, protect) {
     // Must open with something other than indentation or a list
     // marker.  There must be a four-digit number somewhere on the
@@ -3014,6 +3146,7 @@ function replaceScheduleLists(str, protect) {
     const MONTH_NAME = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].map(keyword);
     const MONTH_FULL_NAME = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'].map(keyword);
 
+    /** @param {string} s */
     function clean(s) { return s.toLowerCase().rp('.', ''); }
     const LOWERCASE_MONTH_NAME = MONTH_NAME.map(clean);
     const LOWERCASE_MONTH_FULL_NAME = MONTH_FULL_NAME.map(clean);
@@ -3032,16 +3165,16 @@ function replaceScheduleLists(str, protect) {
         str = str.rp(new RegExp(BLANK_LINE + '(' + ENTRY + '){2,}', 'gm'),
                      function (schedule) {
                        ++scheduleNumber;
-                       // Each entry has the form {date:date, title:string, text:string}
+                       /** @type {{date: Date, title: string, sourceOrder: number,
+                                      parenthesized: boolean, text: string}[]} */
                        const entryArray = [];
 
                        // Now parse the schedule into individual day entries
 
                        let anyWeekendEvents = false;
 
-                       schedule.rp
-                         (ENTRY_REGEXP,
-                          function (entry, date, title, events) {
+                       schedule.rp(ENTRY_REGEXP,
+                          function (_entry, date, title, events) {
                               // Unnecessary because the parser ignores extra characters; kept for debugging:
                               // date = date.rp(/(?:(?:sun|mon|tues|wednes|thurs|fri|satur)day|(?:sun|mon|tue|wed|thu|fri|sat)\.?|(?:su|mo|tu|we|th|fr|sa)),?/gi, '');
                               
@@ -3075,7 +3208,7 @@ function replaceScheduleLists(str, protect) {
                                       if (match) {
                                           day = match[2]; month = match[1]; year = match[3];
                                       } else {
-                                          throw "Could not parse date";
+                                          throw new Error('Could not parse date');
                                       }
                                   }
                               }
@@ -3153,7 +3286,11 @@ function replaceScheduleLists(str, protect) {
                              let index = 0;
                              
                              const hideWeekends = ! anyWeekendEvents && option('hideEmptyWeekends');
-                             const showDate = hideWeekends ? function(date) { return (date.getUTCDay() > 0) && (date.getUTCDay() < 6);} : function() { return true; };
+                             const showDate = hideWeekends ? /** @param {Date} day */ function(day) { return (day.getUTCDay() > 0) && (day.getUTCDay() < 6);} : function() { return true; };
+                             
+                             /** @param {Date} d1
+                             
+                                 @param {Date} d2 */
                              
                              const sameDay = function (d1, d2) {
                                  // Account for daylight savings time
@@ -3208,7 +3345,7 @@ function replaceScheduleLists(str, protect) {
                                          for (let entry = entryArray[index]; entry && sameDay(entry.date, date); ++index, entry = entryArray[index]) {
                                              if (contents) { contents += '<br>'; }
                                              if (entry.parenthesized) {
-                                                 // Parenthesized with no body, no need for a link
+                                                 // Only an entry with a body is a link
                                                  contents += entag('span', entry.title, PARENTHESIZED_ATTRIBS);
                                              } else {
                                                  contents += entag('a', entry.title, protect('href="#schedule' + scheduleNumber + '_' + date.getUTCFullYear() + '-' + (date.getUTCMonth() + 1) + '-' + date.getUTCDate() + '"'));
@@ -3216,7 +3353,7 @@ function replaceScheduleLists(str, protect) {
                                          }
                                          
                                          if (contents) {
-                                             calendar += entag('td', entag('b', date.getUTCDate()), DATE_ATTRIBS + attribs) + entag('td', contents, ENTRY_ATTRIBS + attribs);
+                                             calendar += entag('td', entag('b', String(date.getUTCDate())), DATE_ATTRIBS + attribs) + entag('td', contents, ENTRY_ATTRIBS + attribs);
                                          } else {
                                              calendar += '<td ' + DATE_ATTRIBS + attribs + '>' + date.getUTCDate() + '</td><td ' + ENTRY_ATTRIBS + attribs + '> &nbsp; </td>';
                                          }
@@ -3257,7 +3394,7 @@ function replaceScheduleLists(str, protect) {
 
                        return '\n\n' + calendar + entag('table', schedule, protect('class="schedule"')) + '\n\n';
                      });
-    } catch (ignore) {
+    } catch {
         // Maybe this wasn't a schedule after all, since we couldn't parse a date. Don't alarm
         // the user, though
     }
@@ -3286,11 +3423,15 @@ const METADATA_SPLIT_REGEXP = /^(\*{1,2})(Deprecated @?[A-Za-z][A-Za-z0-9]*|[A-Z
     the first other line. Move a trailing protected marker that trailingMarkerRegexp
     matches, such as a source line number, to the end of the value. structureSections
     later copies the fields onto the heading as data-meta-* attributes. */
+/** @param {string} str
+    @param {RegExp} trailingMarkerRegexp
+    @param {(s: string) => string} protect */
 function formatMetadataBlocks(str, trailingMarkerRegexp, protect) {
     if (! option('enableMetadataFormatting')) { return str; }
 
     const lines = str.split('\n');
     const out = [];
+    /** @type {string[]} */
     let block = [];
 
     function flush() {
@@ -3322,7 +3463,9 @@ function formatMetadataBlocks(str, trailingMarkerRegexp, protect) {
             const markerMatch = line.match(trailingMarkerRegexp);
             const marker = markerMatch ? markerMatch[0] : '';
             const text = marker ? line.ss(0, line.length - marker.length) : line;
-            const parts = text.match(METADATA_SPLIT_REGEXP);
+            // METADATA_SPLIT_REGEXP is METADATA_LINE_REGEXP plus a trailing (.*), so a line
+            // that passed METADATA_LINE_REGEXP.test() yields a match here
+            const parts = /** @type {RegExpMatchArray} */ (text.match(METADATA_SPLIT_REGEXP));
 
             // Put the key on both cells, because a wrapper around the pair would break
             // the <dl> grid column. METADATA_SPLIT_REGEXP matches only characters that
@@ -3362,6 +3505,8 @@ becomes
 ... unless it is very short, in which case it becomes a table.
 
 */
+/** @param {string} s
+    @param {(s: string) => string} protect */
 function replaceDefinitionLists(s, protect) {
     const TERM       = /^[^\s:].*\n:(?=[ \t])/.source;
 
@@ -3369,14 +3514,16 @@ function replaceDefinitionLists(s, protect) {
     const DEFINITION = '(\\s*\n|[: \t].+\n)+';
 
     s = s.rp(new RegExp('(' + TERM + DEFINITION + ')+', 'gm'),
-             function (block) {
+             /** @param {string} block */ function (block) {
                  
+                 /** @type {{term: string, definition: string}[]} */
                  const list = [];
 
                  // Parse the block
+                 /** @type {{term: string, definition: string} | null} */
                  let currentEntry = null;
  
-                 block.split('\n').forEach(function (line, i) {
+                 block.split('\n').forEach(/** @param {string} line */ function (line) {
                      // What kind of line is this?
                      if (line.trim().length === 0) {
                          if (currentEntry) {
@@ -3389,6 +3536,9 @@ function replaceDefinitionLists(s, protect) {
                      } else {
                          // Add the line to the current definition, stripping any single leading ':'
                          if (line[0] === ':') { line = ' ' + line.ss(1); }
+                         if (! currentEntry) {
+                             throw new Error('Definition line before any term: ' + line);
+                         }
                          currentEntry.definition += line + '\n';
                      }
                  });
@@ -3451,26 +3601,33 @@ const UNDOTTED_SECTION_NUMBER_REGEXP = /^\d+(?:\.\d+)+\s+/;
 
 /** Remove a leading section number when stripSectionNumbers is set. parentNumbered
     is true when the enclosing section's title had a number. */
+/** @param {string} title
+    @param {boolean} parentNumbered */
 function stripSectionNumber(title, parentNumbered) {
     if (! option('stripSectionNumbers')) { return {title: title, numbered: false}; }
 
-    const regexp = SECTION_NUMBER_REGEXP.test(title) ? SECTION_NUMBER_REGEXP :
-          (parentNumbered && UNDOTTED_SECTION_NUMBER_REGEXP.test(title)) ? UNDOTTED_SECTION_NUMBER_REGEXP : null;
-
-    return regexp ? {title: title.rp(regexp, ''), numbered: true} : {title: title, numbered: false};
+    if (SECTION_NUMBER_REGEXP.test(title)) {
+        return {title: title.rp(SECTION_NUMBER_REGEXP, ''), numbered: true};
+    }
+    if (parentNumbered && UNDOTTED_SECTION_NUMBER_REGEXP.test(title)) {
+        return {title: title.rp(UNDOTTED_SECTION_NUMBER_REGEXP, ''), numbered: true};
+    }
+    return {title: title, numbered: false};
 }
 
 
 /** Strip the section number from the first nonblank text node, which may be inside
     an element */
+/** @param {string} titleHTML
+    @param {boolean} parentNumbered */
 function stripSectionNumberHTML(titleHTML, parentNumbered) {
     const holder = document.createElement('span');
     holder.innerHTML = titleHTML;
 
     const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
-    let node = walker.nextNode();
-    while (node && (node.nodeValue.trim() === '')) { node = walker.nextNode(); }
-    if (node) { node.nodeValue = stripSectionNumber(node.nodeValue.rp(/^\s+/, ''), parentNumbered).title; }
+    let node = /** @type {Text|null} */ (walker.nextNode());
+    while (node && (node.data.trim() === '')) { node = /** @type {Text|null} */ (walker.nextNode()); }
+    if (node) { node.data = stripSectionNumber(node.data.rp(/^\s+/, ''), parentNumbered).title; }
 
     return holder.innerHTML;
 }
@@ -3478,6 +3635,7 @@ function stripSectionNumberHTML(titleHTML, parentNumbered) {
 
 /** Split a header into its ID, title, and alias. `id` and `alias` are empty
     strings when absent. */
+/** @param {string} text */
 function splitHeaderTitle(text) {
     let id = '';
     let alias = '';
@@ -3502,6 +3660,7 @@ function splitHeaderTitle(text) {
 /** Put the colon and parentheses in stylesheet content, so that a theme that hides a
     span hides its punctuation. Write the space after the ID span as a text node,
     because double-click selection breaks words only at text in the DOM. */
+/** @param {{id: string, title: string, alias: string}} fieldTable */
 function headerFieldsHTML(fieldTable) {
     return (fieldTable.id ? entag('span', fieldTable.id, 'class="deprecated-id-definition"') + ' ' : '') +
         fieldTable.title +
@@ -3512,10 +3671,12 @@ function headerFieldsHTML(fieldTable) {
 /** Return the ID, title, and alias of a header. Split the ID and alias out of
     the text before structureSections() runs, and read their spans after it.
     `title` and `titleText` exclude the target anchors and both spans. */
+/** @param {Element} header */
 function headerFieldTable(header) {
     const idElement    = header.querySelector('.deprecated-id-definition');
     const aliasElement = header.querySelector('.deprecated-alias-definition');
-    const clone        = header.cloneNode(true);
+    // cloneNode returns Node, but cloning an Element always yields an Element
+    const clone        = /** @type {Element} */ (header.cloneNode(true));
 
     toArray(clone.querySelectorAll('a.target, .deprecated-id-definition, .deprecated-alias-definition')).
         forEach(function (element) { element.remove(); });
@@ -3525,7 +3686,7 @@ function headerFieldTable(header) {
     let title = clone.innerHTML.trim();
 
     if (! idElement && ! aliasElement) {
-        const fieldTable = splitHeaderTitle(clone.textContent.trim());
+        const fieldTable = splitHeaderTitle(/** @type {string} */ (clone.textContent).trim());
         id    = fieldTable.id;
         alias = fieldTable.alias;
         // Cut the fields from the markup with the same anchored patterns, because
@@ -3535,13 +3696,15 @@ function headerFieldTable(header) {
         clone.innerHTML = title;
     }
 
-    return {id: id, title: title, titleText: clone.textContent.trim(), alias: alias};
+    return {id: id, title: title, titleText: /** @type {string} */ (clone.textContent).trim(), alias: alias};
 }
 
 
 /** Read the metadata <dl> that formatMetadataBlocks() puts after the heading, past
     decorations and empty paragraphs */
+/** @param {Element} header */
 function headingMetadataTable(header) {
+    /** @type {Record<string, string>} */
     const metadata = {};
     let element = header.nextElementSibling;
     while (element && (element.matches('div.decoration') ||
@@ -3551,7 +3714,13 @@ function headingMetadataTable(header) {
 
     if (element && element.matches('dl.metadata')) {
         toArray(element.querySelectorAll('dt[data-key]')).forEach(function (term) {
-            metadata[term.getAttribute('data-key')] = term.nextElementSibling.textContent.trim();
+            const definition = term.nextElementSibling;
+            if (definition === null) {
+                console.error('Metadata term with no definition: ' + term.textContent.trim());
+                return;
+            }
+            // The selector requires data-key
+            metadata[/** @type {string} */ (term.getAttribute('data-key'))] = definition.textContent.trim();
         });
     }
     return metadata;
@@ -3560,11 +3729,13 @@ function headingMetadataTable(header) {
 
 /** Lowercase the name, as the browser does for attribute names, so that one selector
     matches both the overview markup and the DOM */
+/** @param {string} key */
 function metadataAttributeName(key) {
     return 'data-meta-' + key.rp(/[^A-Za-z0-9_-]/g, '-').rp(/-+/g, '-').toLowerCase();
 }
 
 
+/** @param {Record<string, string>} [metadata] */
 function metadataAttributesHTML(metadata) {
     if (! metadata) { return ''; }
 
@@ -3576,15 +3747,21 @@ function metadataAttributesHTML(metadata) {
 }
 
 
+/** @param {string} name */
 function targetAnchorHTML(name) {
     return entag('a', '&nbsp;', 'class="target" name="' + name + '"');
 }
 
 
-/** Return the overview list for entryArray, an array of {level, name, id, title,
-    alias} in document order. Give each skipped level an entry with no link, because a
-    nested <ol> is valid only inside an <li>, and so that nesting depth equals header
-    level. */
+/** One heading or definition term in document order. metadata is present only on a
+    definition term.
+    @typedef {{level: number, name: string, id: string, title: string, alias: string,
+               metadata?: Record<string, string>}} SectionEntry */
+
+/** Return the overview list for entryArray in document order. Give each skipped level
+    an entry with no link, because a nested <ol> is valid only inside an <li>, and so
+    that nesting depth equals header level. */
+/** @param {SectionEntry[]} entryArray */
 function overviewListHTML(entryArray) {
     if (entryArray.length === 0) { return ''; }
 
@@ -3633,35 +3810,43 @@ function overviewListHTML(entryArray) {
 function structureSections() {
     const article    = document.getElementById('article') || document.body;
     const tocDepth   = parseInt(option('tocDepth'));
+    /** @type {SectionEntry[]} */
     const entryArray = [];
 
     // Index by nesting depth, which is the heading level minus one. Definition terms use
     // the same stack, so that a term is anchored in its section
+    /** @type {string[]} */
     const nameStack     = [];
+    /** @type {number[]} */
     const headerCounter = [];
     let   currentDepth  = 0;
 
     // Whether the title of the section at each depth had a number
+    /** @type {boolean[]} */
     const numberedStack = [];
 
     // The first heading of each mangled title, for section references
+    /** @type {Record<string, {name: string, number: string, text: string}>} */
     const titleTable = {};
+    /** @type {Record<string, number>} */
     const termCount  = {};
 
     // Skip metadata <dl> terms, which are field names
     toArray(article.querySelectorAll('h1, h2, h3, h4, h5, h6, dl:not(.metadata) > dt')).forEach(function (element) {
         if (element.tagName === 'DT') {
-            const clone = element.cloneNode(true);
+            // cloneNode of an Element returns an Element
+            const clone = /** @type {HTMLElement} */ (element.cloneNode(true));
             toArray(clone.querySelectorAll('a.target')).forEach(function (anchor) { anchor.remove(); });
             let name = (nameStack.length > 0 ? nameStack.join('/') + '/' : '') + 'def-' +
-                mangleCode(clone.textContent.trim());
+                mangleCode(/** @type {string} */ (clone.textContent).trim());
 
             // Number overloaded terms in the same section
             const count = (termCount[name] || 0) + 1;
             termCount[name] = count;
             if (count > 1) { name += '-' + count; }
 
-            element.innerHTML = targetAnchorHTML(name) + clone.innerHTML;
+            // The tagName test above leaves only HTML elements
+            /** @type {HTMLElement} */ (element).innerHTML = targetAnchorHTML(name) + clone.innerHTML;
             return;
         }
 
@@ -3722,8 +3907,8 @@ function structureSections() {
 
         if (level <= tocDepth) {
             // Keep only the text of a link in the title, because the entry is a link
-            const title = fieldTable.title.rp(/<a\s[^>]*>([\s\S]*?)<\/a>/g, '$1');
-            entryArray.push({level: level, name: name, id: fieldTable.id, title: title,
+            const entryTitle = fieldTable.title.rp(/<a\s[^>]*>([\s\S]*?)<\/a>/g, '$1');
+            entryArray.push({level: level, name: name, id: fieldTable.id, title: entryTitle,
                              alias: fieldTable.alias, metadata: metadata});
         }
     });
@@ -3732,7 +3917,8 @@ function structureSections() {
     // numbers are hidden
     const showNumber = option('showSectionNumbers');
     toArray(article.querySelectorAll('a.section-reference')).forEach(function (link) {
-        const section = titleTable[link.getAttribute('data-section')];
+        const sectionName = link.getAttribute('data-section');
+        const section = sectionName === null ? undefined : titleTable[sectionName];
         if (section) {
             link.setAttribute('href', '#' + section.name);
             if (link.classList.contains('numbered')) { link.textContent = showNumber ? section.number : section.text; }
@@ -3745,12 +3931,13 @@ function structureSections() {
     // Under 'inset', put the overview in a box in the article flow, after the title
     // block or at the top of the article
     let overview = document.querySelector('.longTOC, .insetTOC');
-    if (! overview && (alignment('main_nav') === 'inset')) {
+    if (! overview && (elementAlignment('main_nav') === 'inset')) {
         overview = document.createElement('div');
         overview.className = 'insetTOC';
         const afterTitles = article.querySelector('div.afterTitles');
         if (afterTitles) {
-            afterTitles.parentNode.insertBefore(overview, afterTitles.nextSibling);
+            // afterTitles came from article.querySelector(), so it has a parent
+            /** @type {Node} */ (afterTitles.parentNode).insertBefore(overview, afterTitles.nextSibling);
         } else {
             article.insertBefore(overview, article.firstChild);
         }
@@ -3769,10 +3956,10 @@ function rebuildTableOfContents() {
 }
 
 
+/** @param {string} str */
 function escapeRegExpCharacters(str) {
     return str.rp(/([\.\[\]\(\)\*\+\?\^\$\\\{\}\|])/g, '\\$1');
 }
-
 
 /** Returns true if there are at least two newlines in each of the arguments */
 function isolated(preSpaces, postSpaces) {
@@ -3795,6 +3982,7 @@ const PROTECT_CHARACTER = '\ue010';
     at the next same-or-lower level header or the end of content.
     Sections are properly nested (h3 inside h2 inside h1).
  */
+/** @param {string} str */
 function wrapHeaderSections(str) {
     const startTime = Date.now();
     
@@ -3809,7 +3997,7 @@ function wrapHeaderSections(str) {
     let matchCount = 0;
     
     // Collect all header positions and levels
-    while ((match = headerPattern.exec(str)) !== null) {
+    for (match = headerPattern.exec(str); match !== null; match = headerPattern.exec(str)) {
         matchCount++;
         const headerPos = match.index;
         const headerLevel = parseInt(match[1]);
@@ -3826,7 +4014,7 @@ function wrapHeaderSections(str) {
         let searchPos = 0;
         while (searchPos < precedingText.length) {
             const anchorStart = precedingText.indexOf('<a ', searchPos);
-            if (anchorStart === -1) break;
+            if (anchorStart === -1) { break; }
             
             // Look for the protected attribute pattern
             const attrStart = precedingText.indexOf(PROTECT_CHARACTER, anchorStart);
@@ -3837,11 +4025,11 @@ function wrapHeaderSections(str) {
             
             // Find the closing >
             const tagEnd = precedingText.indexOf('>', attrStart);
-            if (tagEnd === -1) break;
+            if (tagEnd === -1) { break; }
             
             // Find the closing </a>
             const anchorEnd = precedingText.indexOf('</a>', tagEnd);
-            if (anchorEnd === -1) break;
+            if (anchorEnd === -1) { break; }
             
             anchorMatches.push({
                 index: anchorStart,
@@ -3883,7 +4071,7 @@ function wrapHeaderSections(str) {
             anchorLength: headerPos - anchorStartPos
         });
         
-        // Safety checks
+        // Bound the loop by elapsed time and by match count
         if (Date.now() - startTime > TIMEOUT_MS) {
             console.error('[wrapHeaderSections] Timeout after', Date.now() - startTime, 'ms, aborting');
             return str;
@@ -3896,7 +4084,7 @@ function wrapHeaderSections(str) {
     
     
     if (headers.length === 0) {
-        return str; // No headers, nothing to wrap
+        return str; // Return str unchanged when it has no headers
     }
     
     // Build insertion points for section tags
@@ -3943,8 +4131,8 @@ function wrapHeaderSections(str) {
         // - To get: <section></section> in output
         // - We need to insert: </section> then <section>
         // - So in sort order: <section> should come BEFORE </section>
-        if (a.type === 'open' && b.type === 'close') return -1;
-        if (a.type === 'close' && b.type === 'open') return 1;
+        if (a.type === 'open' && b.type === 'close') { return -1; }
+        if (a.type === 'close' && b.type === 'open') { return 1; }
         // If both same type at same position, order by level
         if (a.type === 'close') {
             return a.level - b.level; // Lower level (deeper) closes first
@@ -3958,8 +4146,8 @@ function wrapHeaderSections(str) {
     for (let i = 0; i < insertions.length; i++) {
         const insertion = insertions[i];
         const tag = insertion.type === 'open' 
-            ? '<section class="h' + insertion.level + '-section">' + decoration('start')
-            : decoration('end') + '</section>';
+            ? '<section class="h' + insertion.level + '-section">' + decorationHTML('start')
+            : decorationHTML('end') + '</section>';
         
         str = str.substring(0, insertion.position) + tag + str.substring(insertion.position);
     }
@@ -4000,11 +4188,16 @@ function highlightAs(source, lang) {
       The body alone, for a caller that supplies its own .md ancestor, such as
       contentToHTML(), whose result goes in the page structure, where another wrapper
       would recurse. */
+/** @param {string} str
+    @param {'document' | 'element' | 'bare'} [outputMode]
+    @returns {string} */
 function markdeepToHTML(str, outputMode) {
 
     // Map names to the number used for end notes, in the order
     // encountered in the text.
-    let endNoteTable = {}, endNoteCount = 0;
+    /** @type {Record<string, number>} */
+    const endNoteTable = {};
+    let endNoteCount = 0;
 
     /** @type {Record<string, {link: string, attribs?: string}>} */
     const referenceLinkTable = {};
@@ -4013,6 +4206,7 @@ function markdeepToHTML(str, outputMode) {
     // characters but avoids 'x' to avoid the pattern \dx\d, which Markdeep would
     // beautify as a dimension
     const PROTECT_RADIX     = 32;
+    /** @type {string[]} */
     const protectedStringArray = [];
 
     // Gives 1e6 possible sequences in base 32, which should be sufficient
@@ -4025,6 +4219,7 @@ function markdeepToHTML(str, outputMode) {
     /** Given an arbitrary string, returns an escaped identifier
         string to temporarily replace it with to prevent Markdeep from
         processing the contents. See expose() */
+    /** @param {string} s */
     function protect(s) {
         // Generate the replacement index, converted to an alphanumeric string
         let i = (protectedStringArray.push(s) - 1).toString(PROTECT_RADIX);
@@ -4040,6 +4235,7 @@ function markdeepToHTML(str, outputMode) {
     let exposeRan = false;
     /** Given the escaped identifier string from protect(), returns
         the orginal string. */
+    /** @param {string} i */
     function expose(i) {
         // Strip the escape character and parse, then look up in the
         // dictionary.
@@ -4050,19 +4246,27 @@ function markdeepToHTML(str, outputMode) {
 
     /** First-class function to pass to String.replace to protect a
         sequence defined by a regular expression. */
-    function protector(match, protectee) {
+    /** @param {string} _match
+        @param {string} protectee */
+    function protector(_match, protectee) {
         return protect(protectee);
     }
 
-    function protectorWithPrefix(match, prefix, protectee) {
+    /** @param {string} _match
+        @param {string} prefix
+        @param {string} protectee */
+    function protectorWithPrefix(_match, prefix, protectee) {
         return prefix + protect(protectee);
     }
 
     // SECTION HEADERS
     // This is common code for numbered headers. No-number ATX headers are processed
     // separately
+    /** @param {number} level */
     function makeHeaderFunc(level) {
-        return function (match, header) {
+        /** @param {string} _match
+            @param {string} header */
+        return function (_match, header) {
             // structureSections() computes the anchors, number, and metadata from the
             // rendered title text
             const tag = entag('h' + level, header);
@@ -4070,10 +4274,10 @@ function markdeepToHTML(str, outputMode) {
             if (level === 1) {
                 // structureSections() inserts the overview after the afterTitles
                 // spacer
-                return '\n\n</p>\n' + decoration('before') + tag + decoration('after') +
+                return '\n\n</p>\n' + decorationHTML('before') + tag + decorationHTML('after') +
                     '\n' + entag('div', '', protect('class="afterTitles"')) + '\n<p>\n\n';
             } else {
-                return '\n\n</p>\n' + decoration('before') + tag + decoration('after') + '\n<p>\n\n';
+                return '\n\n</p>\n' + decorationHTML('before') + tag + decorationHTML('after') + '\n<p>\n\n';
             }
         }
     }
@@ -4087,8 +4291,9 @@ function markdeepToHTML(str, outputMode) {
 
     const documentMode = (outputMode === 'document');
     
-    if (str.innerHTML !== undefined) {
-        str = str.innerHTML;
+    // format() also accepts an element, which has innerHTML
+    if (/** @type {{innerHTML?: string}} */ (str).innerHTML !== undefined) {
+        str = /** @type {string} */ (/** @type {{innerHTML?: string}} */ (str).innerHTML);
     }
 
     setURLVariables();
@@ -4144,7 +4349,6 @@ function markdeepToHTML(str, outputMode) {
     const markLines = documentMode && !isIncludedDocument;
     const urlTable = option('variables');
     const lines = str.split('\n');
-    let markerCount = 0;
     let mode = 'normal';  // 'normal', 'script', 'style', 'pre', 'fence', 'diagram'
     let blockStartLine = -1;  // For debugging
     let fenceIndent = '';     // Store opening fence indent to match closing
@@ -4337,7 +4541,6 @@ function markdeepToHTML(str, outputMode) {
                 if (lineNum < 1) { lineNum = 1; }
                 
                 lines[i] = line + protect('⟨L:' + lineNum + '⟩');
-                markerCount++;
             }
         }
     }
@@ -4350,14 +4553,19 @@ function markdeepToHTML(str, outputMode) {
     
     // Warn if we ended in a special block (unclosed)
     if (mode !== 'normal') {
-        console.warn('[MDVIEW] WARNING: Document ended in mode "' + mode + '" (started at line ' + blockStartLine + ')');
+        console.error('Document ended in an unclosed "' + mode + '" block that started at line ' + blockStartLine);
     }
 
     // Replace each code fence that is a diagram or has no label. Leave labeled code
     // fences for the listing pass.
+    /** @param {string} s */
     const cleanupCodeFences = function (s) {
         // A diagram is a code fence and nothing else. Put its fence classes on a div
         // around the diagram and caption, as listings do
+        /** @param {string} indent
+            @param {string} content
+            @param {string} classString
+            @param {string} [caption] */
         const renderDiagram = function (indent, content, classString, caption) {
             content = content.rp(new RegExp('(^|\n)' + indent, 'g'), '$1');
             let target = '';
@@ -4383,6 +4591,7 @@ function markdeepToHTML(str, outputMode) {
 
         // Treat a first token other than a language name, 'diagram', or 'none' as a
         // CSS class, and detect the block as unlabeled
+        /** @param {string} label */
         const splitFenceLabel = function (label) {
             const tokenArray = label.trim().split(/\s+/);
             if ((tokenArray[0] === 'diagram') || (tokenArray[0] === 'none') || hljs.getLanguage(tokenArray[0])) {
@@ -4393,12 +4602,13 @@ function markdeepToHTML(str, outputMode) {
 
         // Hide labeled code fences, so that their closing markers stay out of the
         // unlabeled fence pattern
+        /** @type {string[]} */
         const hiddenFenceArray = [];
         // The reject set for the first character of the label also keeps the opening
         // run maximal. The closing fence is the same character and at least as long,
         // as in CommonMark.
         const labeledFencePattern = /\n([ \t]*)((`|~)\3{2,})([ \t]*[^~`\s!@#$%&*.,\/?:;|=+^]\S*(?:[ \t]+.+)?)\n([\s\S]+?)\n\1\2\3*[ \t]*\n((?:[ \t]*\[.+(?:\n.+){0,3}\])?)/g;
-        s = s.rp(labeledFencePattern, function(match, indent, fence, fenceChar, label, content, caption) {
+        s = s.rp(labeledFencePattern, function(match, indent, fence, _fenceChar, label, content, caption) {
             const parsed = splitFenceLabel(label);
             if ((parsed.lang === 'diagram') || ((parsed.lang === undefined) && looksLikeDiagram(content))) {
                 return renderDiagram(indent, content, parsed.classString, caption);
@@ -4419,7 +4629,7 @@ function markdeepToHTML(str, outputMode) {
         });
 
         // Render an unlabeled diagram, or label the fence with the detected language
-        s = s.rp(/\n([ \t]*)((`|~)\3{2,})[ \t]*\n([\s\S]+?)\n\1\2\3*[ \t]*\n((?:[ \t]*\[.+(?:\n.+){0,3}\])?)/g, function(match, indent, fence, fenceChar, content, caption) {
+        s = s.rp(/\n([ \t]*)((`|~)\3{2,})[ \t]*\n([\s\S]+?)\n\1\2\3*[ \t]*\n((?:[ \t]*\[.+(?:\n.+){0,3}\])?)/g, function(_match, indent, fence, _fenceChar, content, caption) {
             if (looksLikeDiagram(content)) {
                 return renderDiagram(indent, content, '', caption);
             }
@@ -4429,7 +4639,7 @@ function markdeepToHTML(str, outputMode) {
         });
 
         // Restore the hidden labeled fences
-        s = s.rp(/\n\ue000FENCE(\d+)\ue001\n/g, function(match, index) {
+        s = s.rp(/\n\ue000FENCE(\d+)\ue001\n/g, function(_match, index) {
             return hiddenFenceArray[parseInt(index)];
         });
 
@@ -4438,12 +4648,16 @@ function markdeepToHTML(str, outputMode) {
 
     // Replace each labeled code fence with a listing. cleanupCodeFences() labels every
     // remaining code fence first.
+    /** @param {string} s */
     const processLabeledCodeFences = function (s) {
-        const processOneFenceType = function (s, cssClass, symbol) {
+        /** @param {string} text
+            @param {string} cssClass
+            @param {string} symbol */
+        const processOneFenceType = function (text, cssClass, symbol) {
             // The language token has the reject set of labeledFencePattern. The closing
             // fence repeats the opening run and may be longer, as in CommonMark.
             const pattern = new RegExp('\n([ \\t]*)(' + symbol + '{3,})([ \\t]*[^~`\\s!@#$%&*.,/?:;|=+^]\\S*)([ \\t]+.+)?\n([\\s\\S]+?)\n\\1\\2' + symbol + '*[ \t]*\n([ \\t]*\\[.+(?:\n.+){0,3}\\])?', 'g');
-            s = s.rp(pattern, function(match, indent, fence, lang, cssSubClass, sourceCode, caption) {
+            return text.rp(pattern, function(_match, indent, _fence, lang, cssSubClass, sourceCode, caption) {
                 lang = lang ? lang.trim() : undefined;
                 let processedCaption;
                 if (caption) {
@@ -4461,13 +4675,20 @@ function markdeepToHTML(str, outputMode) {
                 let nextSourceCode, nextLang, nextCssSubClass;
                 const body = [];
                 do {
-                    nextSourceCode = nextLang = nextCssSubClass = undefined;
+                    nextSourceCode = nextCssSubClass = undefined;
+                    // tsc ignores assignments made inside the callback, so this reset states the type
+                    nextLang = /** @type {string|undefined} */ (undefined);
                     // Apply the reject set to interlaced segments too, so that a
                     // traceback underline in a tilde listing stays in the listing
                     sourceCode = sourceCode.rp(new RegExp('\\n([ \\t]*)' + symbol + '{3,}([ \\t]*[^~`\\s!@#$%&*.,/?:;|=+^]\\S*)([ \\t]+.+)?\n([\\s\\S]*)'),
-                                               function (match, indent, lang, cssSubClass, everythingElse) {
-                                                   nextLang = lang;
-                                                   nextCssSubClass = cssSubClass;
+                                               /** @param {string} _segment
+                                                   @param {string} _indent
+                                                   @param {string} segmentLang
+                                                   @param {string | undefined} segmentCssSubClass
+                                                   @param {string} everythingElse */
+                                               function (_segment, _indent, segmentLang, segmentCssSubClass, everythingElse) {
+                                                   nextLang = segmentLang;
+                                                   nextCssSubClass = segmentCssSubClass;
                                                    nextSourceCode = everythingElse;
                                                    return '';
                                                });
@@ -4497,7 +4718,6 @@ function markdeepToHTML(str, outputMode) {
                 }
                 return '\n' + indent + '</p>' + (processedCaption? processedCaption.target : '') + listing + '<p>\n';
             });
-            return s;
         };
         s = processOneFenceType(s, 'tilde', '~');
         s = processOneFenceType(s, 'backtick', '`');
@@ -4526,7 +4746,7 @@ function markdeepToHTML(str, outputMode) {
             // FANCY QUOTE: " .... " with an optional author. Match after the fence
             // passes, so that a quote in a code fence is protected.
             body = body.rp(/\n[ \t]*"(.*(?:\n.*)*)"[ \t]*(?:\n[ \t]*)?\n([ \t]{2,}\S.*)?\n/g,
-                         function (fmatch, quote, author) {
+                         function (_fmatch, quote, author) {
                              return entag('blockquote',
                                           entag('span', quote, FANCY_QUOTE) +
                                           (author ? entag('span', author,
@@ -4539,7 +4759,7 @@ function markdeepToHTML(str, outputMode) {
     } while (foundBlockquote);
 
     // Highlight explicit inline code
-    str = str.rp(/<code\s+lang\s*=\s*["']?([^"'\s>\)\[\]]+)["']?\s*>(.*)<\/code>/gi, function (match, lang, body) {
+    str = str.rp(/<code\s+lang\s*=\s*["']?([^"'\s>\)\[\]]+)["']?\s*>(.*)<\/code>/gi, function (_match, lang, body) {
         return entag('code', highlightAs(body, lang).value, 'lang=' + lang);
     });
     
@@ -4551,25 +4771,27 @@ function markdeepToHTML(str, outputMode) {
     str = str.rp(/<!--((?!->|>)[\s\S]*?)-->/g, '');
 
     // Protect SVG blocks (including the ones cleanupCodeFences inserted)
-    str = str.rp(/<svg( .*?)?>([\s\S]*?)<\/svg>/gi, function (match, attribs, body) {
+    str = str.rp(/<svg( .*?)?>([\s\S]*?)<\/svg>/gi, function (_match, attribs, body) {
         return '<svg' + protect(attribs) + '>' + protect(body) + '</svg>';
     });
     
     // Treat a <style> or <script> in a listing or a code span as text. Search a blanked
     // copy, so that such a tag leaves the real tags after it intact.
-    const findTagBlocks = function (str, tagName, wrap) {
-        const blanked   = blankRenderedCode(str);
+    /** @param {string} text
+        @param {string} tagName
+        @param {(whole: string) => string} wrap */
+    const findTagBlocks = function (text, tagName, wrap) {
+        const blanked   = blankRenderedCode(text);
         const regexp    = RegExp('<' + tagName + '(\\b[^>]*)?>([\\s\\S]*?)<\\/' + tagName + '>', 'gi');
         const partArray = [];
         let lastIndex = 0;
-        let match;
 
-        while ((match = regexp.exec(blanked)) !== null) {
-            partArray.push(str.ss(lastIndex, match.index));
-            partArray.push(wrap(str.ss(match.index, regexp.lastIndex)));
+        for (let match = regexp.exec(blanked); match !== null; match = regexp.exec(blanked)) {
+            partArray.push(text.ss(lastIndex, match.index));
+            partArray.push(wrap(text.ss(match.index, regexp.lastIndex)));
             lastIndex = regexp.lastIndex;
         }
-        partArray.push(str.ss(lastIndex));
+        partArray.push(text.ss(lastIndex));
 
         return partArray.join('');
     };
@@ -4592,7 +4814,7 @@ function markdeepToHTML(str, outputMode) {
     // Protect the very special case of img tags with newlines and
     // breaks in them AND mismatched angle brackets. This happens for
     // Gravizo graphs.
-    str = str.rp(/<img\s+src=(["'])[\s\S]*?\1\s*>/gi, function (match, quote) {
+    str = str.rp(/<img\s+src=(["'])[\s\S]*?\1\s*>/gi, function (match) {
         // Strip the "<img " and ">", and then protect the interior:
         return "<img " + protect(match.ss(5, match.length - 1)) + ">";
     });
@@ -4617,7 +4839,7 @@ function markdeepToHTML(str, outputMode) {
         // Syntax highlight as well as converting to code. Protect
         // so that the hljs output isn't itself escaped below.
         const filenameRegexp = /^[a-zA-Z]:\\|^\/[a-zA-Z_\.]|^[a-z]{3,5}:\/\//;
-        str = str.rp(inlineCodeRegexp, function (match, before, body) {
+        str = str.rp(inlineCodeRegexp, function (_match, before, body) {
             // Remove the source-line marker from a span that crosses a newline, because
             // the highlighter would emit it as text
             const source = exposeAll(body).rp(/⟨L:\d+⟩/g, '');
@@ -4638,7 +4860,7 @@ function markdeepToHTML(str, outputMode) {
     
     // CODE: Escape angle brackets inside code blocks (including the ones we just introduced),
     // and then protect the blocks themselves
-    str = str.rp(/(<code(?: .*?)?>)([\s\S]*?)<\/code>/gi, function (match, open, inlineCode) {
+    str = str.rp(/(<code(?: .*?)?>)([\s\S]*?)<\/code>/gi, function (_match, open, inlineCode) {
         return protect(open + escapeHTMLEntities(inlineCode) + '</code>');
     });
     
@@ -4740,7 +4962,9 @@ function markdeepToHTML(str, outputMode) {
 
     // FOOTNOTES/ENDNOTES: [^symbolic name]. Disallow spaces in footnote names to
     // make parsing unambiguous. Consume leading space before the footnote.
-    function endNote(match, symbolicNameA) {
+    /** @param {string} _match
+        @param {string} symbolicNameA */
+    function endNote(_match, symbolicNameA) {
         const symbolicName = symbolicNameA.toLowerCase().trim();
 
         if (! (symbolicName in endNoteTable)) {
@@ -4757,7 +4981,7 @@ function markdeepToHTML(str, outputMode) {
 
     // CITATIONS: [#symbolicname]
     // The bibliography entry:
-    str = str.rp(/\n\[#(\S+)\]:[ \t]+((?:[ \t]*\S[^\n]*\n?)*)/g, function (match, symbolicName, entry) {
+    str = str.rp(/\n\[#(\S+)\]:[ \t]+((?:[ \t]*\S[^\n]*\n?)*)/g, function (_match, symbolicName, entry) {
         symbolicName = symbolicName.trim();
         return '<div ' + protect('class="bib"') + '>[<a ' + protect('class="target" name="citation-' + symbolicName.toLowerCase() + '"') + 
             '>&nbsp;</a><b>' + symbolicName + '</b>] ' + entry + '</div>';
@@ -4765,7 +4989,7 @@ function markdeepToHTML(str, outputMode) {
     
     // A reference:
     // (must process AFTER the definitions, since the syntax is a subset)
-    str = str.rp(/\[(#[^\)\(\[\]\.#\s]+(?:\s*,\s*#(?:[^\)\(\[\]\.#\s]+))*)\]/g, function (match, symbolicNameList) {
+    str = str.rp(/\[(#[^\)\(\[\]\.#\s]+(?:\s*,\s*#(?:[^\)\(\[\]\.#\s]+))*)\]/g, function (_match, symbolicNameList) {
         // Parse the symbolicNameList
         symbolicNameList = symbolicNameList.split(',');
         let s = '[';
@@ -4785,7 +5009,7 @@ function markdeepToHTML(str, outputMode) {
 
     // REFERENCE-LINK TABLE: [foo]: http://foo.com
     // (must come before reference images and reference links in processing)
-    str = str.rp(/^\[([^\^#].*?)\]:(.*?)$/gm, function (match, symbolicName, url) {
+    str = str.rp(/^\[([^\^#].*?)\]:(.*?)$/gm, function (_match, symbolicName, url) {
         referenceLinkTable[symbolicName.toLowerCase().trim()] = {link: url.trim()};
         return '';
     });
@@ -4794,7 +5018,7 @@ function markdeepToHTML(str, outputMode) {
     // brackets from the address, so that the < of a preceding tag stays out of it.
     str = str.rp(/(?:<|(?!<)\b)([^\s<>]+@([^\s<>]+\.)+?[^\s<>]{2,}?)(?:$|>|(?=<)|(?=\s)(?!>))/g, function (match, addr) {
         if (/http:|ftp:|https:|svn:|:\/\/|\.html|\(|\)|\]/.test(match)) {
-            // This is a hyperlink to a url with an @ sign, not an email address
+            // A url with an @ sign is a hyperlink, so return it unchanged
             return match;
         } else {
             return '<a ' + protect('href="mailto:' + addr.rp(/^mailto:/i, '') + '"') + '>' + addr + '</a>';
@@ -4802,25 +5026,30 @@ function markdeepToHTML(str, outputMode) {
     });
 
     // Common code for formatting images
-    const formatImage = function (ignore, url, attribs) {
+    /** @param {string} _ignore
+        @param {string} url
+        @param {string} [attribs] */
+    const formatImage = function (_ignore, url, attribs) {
 
         attribs = attribs || '';
         let img;
-        let hash;
 
         let attrib_url = '', attrib_text = '';
         
         // Strip attrib property
-        attribs = attribs.rp(/attrib\s*=\s*(?<quote>['"])(([^\n'"])*)\k<quote>/, function (match, quote, text) {
+        attribs = attribs.rp(/attrib\s*=\s*(?<quote>['"])(([^\n'"])*)\k<quote>/, function (_match, _quote, text) {
             attrib_text = text.trim();
             return '';
         });
 
         // Strip attrib-url property
-        attribs = attribs.rp(/attrib-url\s*=\s*(?<quote>['"]?)(([^\n'"])*)\k<quote>/, function (match, quote, text) {
+        attribs = attribs.rp(/attrib-url\s*=\s*(?<quote>['"]?)(([^\n'"])*)\k<quote>/, function (_match, _quote, text) {
             attrib_url = text.trim();
             return '';
         });
+
+        const youtube = url.match(/^https:\/\/(?:www\.)?(?:youtube\.com\/\S*?v=|youtu\.be\/)([\w\d-]+).*?(?:\?t=(\d*))?(&.*)?$/i);
+        const vimeo = url.match(/^https:\/\/(?:www\.)?vimeo.com\/\S*?\/([\w\d-]+)$/i);
 
         // Detect videos
         if (/\.(mp4|m4v|avi|mpg|mov|webm)$/i.test(url)) {
@@ -4829,17 +5058,17 @@ function markdeepToHTML(str, outputMode) {
         } else if (/\.(mp3|mp2|ogg|wav|m4a|aac|flac)$/i.test(url)) {
             // Audio
             img = '<audio ' + protect('class="markdeep" controls ' + attribs + '><source src="' + url + '"') + '></audio>';
-        } else if (hash = url.match(/^https:\/\/(?:www\.)?(?:youtube\.com\/\S*?v=|youtu\.be\/)([\w\d-]+).*?(?:\?t=(\d*))?(&.*)?$/i)) {
-            if (hash[2]) {
+        } else if (youtube !== null) {
+            if (youtube[2]) {
                 // YouTube video with timestamp
-                img = '<iframe ' + protect('class="markdeep" src="https://www.youtube.com/embed/' + hash[1] + "?start=" + hash[2] + '"' + attribs + ' width="480px" height="300px" frameborder="0" allowfullscreen webkitallowfullscreen mozallowfullscreen') + '></iframe>';
+                img = '<iframe ' + protect('class="markdeep" src="https://www.youtube.com/embed/' + youtube[1] + "?start=" + youtube[2] + '"' + attribs + ' width="480px" height="300px" frameborder="0" allowfullscreen webkitallowfullscreen mozallowfullscreen') + '></iframe>';
             } else {
                 // YouTube video from the begining
-                img = '<iframe ' + protect('class="markdeep" src="https://www.youtube.com/embed/' + hash[1] + '"' + attribs + ' width="480px" height="300px" frameborder="0" allowfullscreen webkitallowfullscreen mozallowfullscreen') + '></iframe>';
+                img = '<iframe ' + protect('class="markdeep" src="https://www.youtube.com/embed/' + youtube[1] + '"' + attribs + ' width="480px" height="300px" frameborder="0" allowfullscreen webkitallowfullscreen mozallowfullscreen') + '></iframe>';
             } 
-        } else if (hash = url.match(/^https:\/\/(?:www\.)?vimeo.com\/\S*?\/([\w\d-]+)$/i)) {
+        } else if (vimeo !== null) {
             // Vimeo video
-            img = '<iframe ' + protect('class="markdeep" src="https://player.vimeo.com/video/' + hash[1] + '"' + attribs + ' width="480px" height="300px" frameborder="0" allowfullscreen webkitallowfullscreen mozallowfullscreen') + '></iframe>';
+            img = '<iframe ' + protect('class="markdeep" src="https://player.vimeo.com/video/' + vimeo[1] + '"' + attribs + ' width="480px" height="300px" frameborder="0" allowfullscreen webkitallowfullscreen mozallowfullscreen') + '></iframe>';
         } else {
             // Image (trailing space is needed in case attribs must be quoted by the
             // browser...without the space, the browser will put the closing slash in the
@@ -4847,11 +5076,11 @@ function markdeepToHTML(str, outputMode) {
 
             let classList = 'markdeep';
             // Remove classes from attribs
-            attribs = attribs.rp(/(^|\s)class *= *(["'])([^'"]+)\2/, function (match, lead, quote, cls) {
+            attribs = attribs.rp(/(^|\s)class *= *(["'])([^'"]+)\2/, function (_match, lead, _quote, cls) {
                 classList += ' ' + cls;
                 return lead;
             });
-            attribs = attribs.rp(/(^|\s)class *= *([^"' ]+)/, function (match, lead, cls) {
+            attribs = attribs.rp(/(^|\s)class *= *([^"' ]+)/, function (_match, lead, cls) {
                 classList += ' ' + cls;
                 return lead;
             });
@@ -4882,7 +5111,7 @@ function markdeepToHTML(str, outputMode) {
 
     // Reformat equation links that have brackets: eqn [foo] --> eqn \ref{foo} so that
     // mathjax can process them.
-    str = str.rp(/\b(equation|eqn\.|eq\.)\s*\[([^\s\]]+)\]/gi, function (match, eq, label) {
+    str = str.rp(/\b(equation|eqn\.|eq\.)\s*\[([^\s\]]+)\]/gi, function (_match, eq, label) {
         return eq + ' \\ref{' + label + '}';
     });
 
@@ -4901,7 +5130,7 @@ function markdeepToHTML(str, outputMode) {
     // a really special case needed to handle the newlines and potential
     // nested parentheses. Use the pattern from http://blog.stevenlevithan.com/archives/regex-recursion
     // (could be extended to multiple nested parens if needed)
-    str = str.rp(/\(http:\/\/g.gravizo.com\/(.*g)\?((?:[^\(\)]|\([^\(\)]*\))*)\)/gi, function(match, protocol, url) {
+    str = str.rp(/\(http:\/\/g.gravizo.com\/(.*g)\?((?:[^\(\)]|\([^\(\)]*\))*)\)/gi, function(_match, protocol, url) {
         return "(http://g.gravizo.com/" + protocol + "?" + encodeURIComponent(url) + ")";
     });
 
@@ -4910,7 +5139,7 @@ function markdeepToHTML(str, outputMode) {
     // Bound the attribute match, so that malformed input cannot backtrack
     // catastrophically. A quoted URL may contain parentheses, and ends at the closing
     // quote.
-    str = str.rp(/(^|[^!\\])\[((?:[^\[\]\\]|\\[\[\]])+?)\]\(("?)((?<=")[^"<>\s]+|[^<>\s"\)]+)\3(\s+[^\)]{0,200})?\)/g, function (match, pre, text, maybeQuote, url, attribs) {
+    str = str.rp(/(^|[^!\\])\[((?:[^\[\]\\]|\\[\[\]])+?)\]\(("?)((?<=")[^"<>\s]+|[^<>\s"\)]+)\3(\s+[^\)]{0,200})?\)/g, function (_match, pre, text, _maybeQuote, url, attribs) {
         attribs = attribs || '';
         // Un-escape brackets in the link text
         text = text.rp(/\\([\[\]])/g, '$1');
@@ -4918,14 +5147,14 @@ function markdeepToHTML(str, outputMode) {
     });
 
     // EMPTY HYPERLINKS: [](url)
-    str = str.rp(/(^|[^!\\])\[[ \t]*?\]\(("?)((?<=")[^"<>\s]+|[^<>\s"\)]+)\2\)/g, function (match, pre, maybeQuote, url) {
+    str = str.rp(/(^|[^!\\])\[[ \t]*?\]\(("?)((?<=")[^"<>\s]+|[^<>\s"\)]+)\2\)/g, function (_match, pre, _maybeQuote, url) {
         // The link text is the URL, so it is protected from the autolinker that runs later
         return pre + '<a ' + protect('href="' + url + '"') + '>' + protect(url) + '</a>';
     });
 
     // REFERENCE LINK: []:
     // Text pattern (?:[^\[\]\\]|\\[\[\]])+ matches either unescaped chars or \[, \]
-    str = str.rp(/(^|[^!\\])\[((?:[^\[\]\\]|\\[\[\]])+)\]\[([^\[\]]*)\]/g, function (match, pre, text, symbolicName) {
+    str = str.rp(/(^|[^!\\])\[((?:[^\[\]\\]|\\[\[\]])+)\]\[([^\[\]]*)\]/g, function (_match, pre, text, symbolicName) {
         // Un-escape brackets in the link text
         text = text.rp(/\\([\[\]])/g, '$1');
         // Empty symbolic name is replaced by the label text
@@ -4946,7 +5175,7 @@ function markdeepToHTML(str, outputMode) {
     // REFERENCE IMAGE: ![...][ref attribs]
     // Rewrite as a regular image for further processing below.
     // Limit attribute matching to prevent catastrophic backtracking on malformed input
-    str = str.rp(/(!\[.*?\])\[([^<>\[\]\s]+?)([ \t][^\n\[\]]{0,200})?\]/g, function (match, caption, symbolicName, attribs) {
+    str = str.rp(/(!\[.*?\])\[([^<>\[\]\s]+?)([ \t][^\n\[\]]{0,200})?\]/g, function (_match, caption, symbolicName) {
         symbolicName = symbolicName.toLowerCase().trim();
         const t = referenceLinkTable[symbolicName];
         if (! t) {
@@ -4971,12 +5200,11 @@ function markdeepToHTML(str, outputMode) {
     
     // First pass: find all image lines and their positions
     const imageLines = [];
-    let match;
-    while ((match = imageLineRegex.exec(str)) !== null) {
+    for (let imageMatch = imageLineRegex.exec(str); imageMatch !== null; imageMatch = imageLineRegex.exec(str)) {
         imageLines.push({
-            index: match.index,
-            length: match[0].length,
-            content: match[0]
+            index: imageMatch.index,
+            length: imageMatch[0].length,
+            content: imageMatch[0]
         });
     }
     
@@ -5016,15 +5244,13 @@ function markdeepToHTML(str, outputMode) {
         const rows = match.split('\n');
 
         // Parse each row:
-        let rowNum = 0;
         rows.forEach(function(row) {
-            rowNum++;
             row = row.trim();
             if (row) {
                 // Parse each image
                 // Limit attribute matching to prevent catastrophic backtracking on malformed input
                 // Limit caption length with {0,100} to prevent catastrophic backtracking
-                table += entag('tr', row.rp(/[ \t]*!\[[^\]]{0,100}\]\([^\)\s]+([^\)]{0,200})?\)/g, function(image, attribs) {
+                table += entag('tr', row.rp(/[ \t]*!\[[^\]]{0,100}\]\([^\)\s]+([^\)]{0,200})?\)/g, function(image) {
                     //if (! /width|height/i.test(attribs) {
                         // Add a bogus "width" attribute to force the images to be hyperlinked to their
                         // full-resolution versions
@@ -5040,7 +5266,7 @@ function markdeepToHTML(str, outputMode) {
 
     // SIMPLE IMAGE: ![](url attribs)
     // Limit attribute matching to prevent catastrophic backtracking on malformed input
-    str = str.rp(/(\s*)!\[\]\(("?)((?<=")[^"<>\s]+|[^"<>\s\)]+)\2(\s[^\)]{0,200})?\)(\s*)/g, function (match, preSpaces, maybeQuote, url, attribs, postSpaces) {
+    str = str.rp(/(\s*)!\[\]\(("?)((?<=")[^"<>\s]+|[^"<>\s\)]+)\2(\s[^\)]{0,200})?\)(\s*)/g, function (match, preSpaces, _maybeQuote, url, attribs, postSpaces) {
         let img = formatImage(match, url, attribs);
         
         if (isolated(preSpaces, postSpaces)) {
@@ -5064,27 +5290,34 @@ function markdeepToHTML(str, outputMode) {
         // label brackets ("Figure [x]: ...") and stays inside its own image. A caption
         // may contain newlines but not a blank line, which bounds the match at a
         // paragraph break. Bound the attribute match against catastrophic backtracking.
-        str = str.rp(/(\s*)!\[((?:[^\]\n]|\](?![\[\(])|\n(?![ \t]*\n))+?)\]\(("?)((?<=")[^"<>\s]+|[^"<>\s\)]+)\3(\s[^\)]{0,200})?\)(\s*)/, function (match, preSpaces, caption, maybeQuote, url, attribs, postSpaces) {
+        str = str.rp(/(\s*)!\[((?:[^\]\n]|\](?![\[\(])|\n(?![ \t]*\n))+?)\]\(("?)((?<=")[^"<>\s]+|[^"<>\s\)]+)\3(\s[^\)]{0,200})?\)(\s*)/, function (match, preSpaces, caption, _maybeQuote, url, attribs, postSpaces) {
             loop = true;
             // Un-escape brackets in the caption
             caption = caption.rp(/\\([\[\]])/g, '$1');
             let divStyle = '';
             const iso = isolated(preSpaces, postSpaces);
 
-            // Only floating images get their size attributes moved to the whole box
+            // Move the size attributes of a floating image to the whole box
             if (attribs && ! iso) {
                 // Move any width *style* specification to the box itself
-                attribs = attribs.rp(/((?:max-)?width)\s*:\s*[^;'"]*/g, function (attribMatch, attrib) {
-                    divStyle = attribMatch + ';';
-                    return attrib + ':100%';
-                });
+                attribs = attribs.rp(/((?:max-)?width)\s*:\s*[^;'"]*/g,
+                    /** @param {string} attribMatch
+                        @param {string} attrib */
+                    function (attribMatch, attrib) {
+                        divStyle = attribMatch + ';';
+                        return attrib + ':100%';
+                    });
                 
                 // Move any width *attribute* specification to the box itself
-                attribs = attribs.rp(/((?:max-)?width)\s*=\s*('\S+?'|"\S+?")/g, function (attribMatch, attrib, expr) {
-                    // Strip the quotes
-                    divStyle = attrib + ':' + expr.ss(1, expr.length - 1) + ';';
-                    return 'style="' + attrib + ':100%" ';
-                });
+                attribs = attribs.rp(/((?:max-)?width)\s*=\s*('\S+?'|"\S+?")/g,
+                    /** @param {string} _attribMatch
+                        @param {string} attrib
+                        @param {string} expr */
+                    function (_attribMatch, attrib, expr) {
+                        // Strip the quotes
+                        divStyle = attrib + ':' + expr.ss(1, expr.length - 1) + ';';
+                        return 'style="' + attrib + ':100%" ';
+                    });
             }
 
             const img = formatImage(match, url, attribs);
@@ -5101,9 +5334,9 @@ function markdeepToHTML(str, outputMode) {
             const captionHTML = entag('center', entag('span', processedCaption.caption + maybeShowLabel(url), protect('class="imagecaption"')));
 
             return processedCaption.target + preSpaces + blockOpen +
-            entag('div', decoration('start') +
+            entag('div', decorationHTML('start') +
                   (imageCaptionAbove ? captionHTML : '') + img + (! imageCaptionAbove ? captionHTML : '') +
-                  decoration('end'), protect('class="image" style="' + divStyle + '"')) +
+                  decorationHTML('end'), protect('class="image" style="' + divStyle + '"')) +
             blockClose + postSpaces;
         });
     } // while replacements made
@@ -5115,7 +5348,7 @@ function markdeepToHTML(str, outputMode) {
     // STRONG: Must run before italic, since they use the
     // same symbols. **b** __b__
     str = replaceMatched(str, /\*\*/, 'strong', protect('class="asterisk"'));
-    str = replaceMatched(str, /__/, 'strong', protect('class="underscore"'), function(fullString, afterOffset, content, delim, matchStart, match) {
+    str = replaceMatched(str, /__/, 'strong', protect('class="underscore"'), function(fullString, afterOffset) {
         // Leave __ before ( or a period and a letter, as in Python magic methods
         // (__init__) and file paths (__init__.py)
         if (afterOffset < fullString.length) {
@@ -5131,7 +5364,7 @@ function markdeepToHTML(str, outputMode) {
 
     // EM (ITALICS): *i* _i_
     str = replaceMatched(str, /\*/, 'em', protect('class="asterisk"'));
-    str = replaceMatched(str, /_/, 'em', protect('class="underscore"'), function(fullString, afterOffset, content, delim, matchStart, match) {
+    str = replaceMatched(str, /_/, 'em', protect('class="underscore"'), function(fullString, afterOffset, _content, _delim, matchStart) {
         // Skip a match that starts with _, which is part of a __ pair such as __init__.
         // The flanking rule keeps the content from starting with _, so a leading _ is
         // the opening delimiter.
@@ -5277,7 +5510,7 @@ function markdeepToHTML(str, outputMode) {
 
 
     // FOOTNOTES/ENDNOTES
-    str = str.rp(/\n\[\^(\S+)\]: ((?:.+?\n?)*)/g, function (match, symbolicName, note) {
+    str = str.rp(/\n\[\^(\S+)\]: ((?:.+?\n?)*)/g, function (_match, symbolicName, note) {
         symbolicName = symbolicName.toLowerCase().trim();
         if (symbolicName in endNoteTable) {
             return '\n<div ' + protect('class="endnote"') + '><a ' + 
@@ -5309,7 +5542,7 @@ function markdeepToHTML(str, outputMode) {
     }
     // FIGURE, TABLE, DIAGRAM, and LISTING references:
     // (must come after figure/table/listing processing, obviously)
-    str = str.rp(RegExp('\\b(fig\\.|tbl\\.|lst\\.|' + keyword('figure') + '|' + keyword('table') + '|' + keyword('listing') + '|' + keyword('diagram') + ')\\s+\\[([^\\s\\]]+)\\]', 'gi'), function (match, _type, _ref) {
+    str = str.rp(RegExp('\\b(fig\\.|tbl\\.|lst\\.|' + keyword('figure') + '|' + keyword('table') + '|' + keyword('listing') + '|' + keyword('diagram') + ')\\s+\\[([^\\s\\]]+)\\]', 'gi'), function (_match, _type, _ref) {
         // Fix abbreviations
         let type = _type.toLowerCase();
         switch (type) {
@@ -5337,9 +5570,9 @@ function markdeepToHTML(str, outputMode) {
 
     // URL: <http://baz> or http://baz. Run after [link]() processing. Write the no-break
     // space as an escape, because it is invisible.
-    str = str.rp(/(?:<|(?!<)\b)(\w{3,6}:\/\/.+?)(?:$|>|(?=<)|(?=\s|\u00A0)(?!<))/g, function (match, url) {
+    str = str.rp(/(?:<|(?!<)\b)(\w{3,6}:\/\/.+?)(?:$|>|(?=<)|(?=\s|\u00A0)(?!<))/g, function (_match, url) {
         let extra = '';
-        if (url[url.length - 1] == '.') {
+        if (url[url.length - 1] === '.') {
             // Accidentally sucked in a period at the end of a sentence
             url = url.ss(0, url.length - 1);
             extra = '.';
@@ -5356,9 +5589,9 @@ if (documentMode) {
     const titlePattern = new RegExp('(' + beforeTitle + '<h1>(?:<a [^>]*>&nbsp;<\\/a>)?)(.*?)<\\/h1>');
 
     if (titlePattern.test(str)) {
-        str = str.rp(titlePattern, function(match, anchor, titleContent) {
+        str = str.rp(titlePattern, function(match, _anchor, titleContent) {
             // Expose before removing tags, because inline code in a heading is protected
-            const titleTagText = removeHTMLTags(exposeAll(titleContent)).replace(/⟨L:\d+⟩/g, '').replace(/[         　]/g, ' ');
+            const titleTagText = removeHTMLTags(exposeAll(titleContent)).replace(/⟨L:\d+⟩/g, '').replace(/[ \u3000]/g, ' ');
             documentTitleText = titleTagText;
             return maybeShowLabel(window.location.href, 'center') + match;
         });
@@ -5373,7 +5606,7 @@ str = str.rp(/^\s*<\/p>/, '');
     // the number.
     if (documentMode) {
         str = str.rp(RegExp('\\b(' + keyword('sec') + '\\.|' + keyword('section') + '|' + keyword('subsection') + '|' + keyword('chapter') + ')\\s\\[(.+?)\\]', 'gi'),
-                    function (match, prefix, ref) {
+                    function (_match, prefix, ref) {
                         return prefix + ' <a ' + protect('class="section-reference numbered" data-section="' + mangle(ref) + '" target="_self"') + '>?</a>';
                     });
     }
@@ -5389,6 +5622,7 @@ str = str.rp(/^\s*<\/p>/, '');
 
     // Expose all protected values. We may need to do this
     // recursively, because pre and code blocks can be nested.
+    /** @param {string} text */
     function exposeAll(text) {
         let maxIterations = 50;
 
@@ -5408,6 +5642,7 @@ str = str.rp(/^\s*<\/p>/, '');
         // API DEFINITION LINKS
         
         // Maps API names to number of versions of it 
+        /** @type {Record<string, number>} */
         const apiDefinitionCount = {};
 
         // Find link targets for APIs, which look like:
@@ -5417,8 +5652,8 @@ str = str.rp(/^\s*<\/p>/, '');
         // keywords for the language supported by HLJS, then there may
         // be an extra span around the variable name.
 
-        str = str.rp(/<dt><code(\b[^<>\n]*)>(<span class="[a-zA-Z\-_0-9]+">)?([A-Za-z_][A-Za-z_\.0-9:\->]*)(<\/span>)?([\(\[<])/g, function (match, prefix, syntaxHighlight, name, syntaxHighlightEnd, next) {
-            let linkName = name + (next === '<' ? '' : next === '(' ? '-fcn' : next === '[' ? '-array' : next);
+        str = str.rp(/<dt><code(\b[^<>\n]*)>(<span class="[a-zA-Z\-_0-9]+">)?([A-Za-z_][A-Za-z_\.0-9:\->]*)(<\/span>)?([\(\[<])/g, function (_match, prefix, syntaxHighlight, name, syntaxHighlightEnd, next) {
+            let linkName = name + API_LINK_SUFFIX[next];
             const count = (apiDefinitionCount[linkName] || 0) + 1;
             apiDefinitionCount[linkName] = count;
 
@@ -5440,8 +5675,8 @@ str = str.rp(/^\s*<\/p>/, '');
         // Now find potential links, which look like:
         // '<code...>variablename</code>' and may contain () or [] after the variablename
         // They may also have an extra syntax-highlighting span
-        str = str.rp(/<code(?! ignore)\b[^<>\n]*>(<span class="[a-zA-Z\-_0-9]+">)?([A-Za-z_][A-Za-z_\.0-9:\->]*)(<\/span>)?(\(\)|\[\])?<\/code>/g, function (match, syntaxHighlight, name, syntaxHighlightEnd, next) {
-            const linkName = name + (next ? (next[0] === '(' ? '-fcn' : next[0] === '[' ? '-array' : next[0]) : '');
+        str = str.rp(/<code(?! ignore)\b[^<>\n]*>(<span class="[a-zA-Z\-_0-9]+">)?([A-Za-z_][A-Za-z_\.0-9:\->]*)(<\/span>)?(\(\)|\[\])?<\/code>/g, function (match, _syntaxHighlight, name, _syntaxHighlightEnd, next) {
+            const linkName = name + (next ? API_LINK_SUFFIX[next[0]] : '');
             return apiDefinitionCount[linkName] ? entag('a', match, 'href="#apiDefinition-' + linkName + '" target="_self"') : match;
         });
     }
@@ -5458,6 +5693,7 @@ str = str.rp(/^\s*<\/p>/, '');
 /** Remove the empty paragraphs that contentToHTML()'s leading blank line makes
     around a block. The browser closes the `<p>` that Markdeep opens, so these
     paragraphs exist only in the DOM. */
+/** @param {Element} root */
 function removeEmptyParagraphs(root) {
     ['site_header', 'site_nav', 'site_footer', 'main_header', 'main_footer'].forEach(function (id) {
         const element = root.querySelector('#' + id);
@@ -5473,6 +5709,8 @@ function removeEmptyParagraphs(root) {
 
 /** The leading blank line lets a list or header at the start parse as a block;
     a trailing blank line would make an empty paragraph. */
+/** @param {string} markdown
+    @returns {string} */
 function contentToHTML(markdown) {
     if (! markdown) { return ''; }
     return markdeepToHTML('\n\n' + markdown.rp(/\s+$/, '') + '\n', 'bare');
@@ -5482,6 +5720,8 @@ function contentToHTML(markdown) {
 /** Emit all eight page structure elements in reading order, empty when unused,
     each with an id equal to its option name. `body` and `#main` are the layout
     grids; the document scrolls and `#site_header` is sticky. */
+/** @param {string} bodyHTML
+    @returns {string} */
 function pageStructure(bodyHTML) {
     // The overview lists every heading from h2 to h{tocDepth}
     const tocDepth = Math.min(option('tocDepth'), 6);
@@ -5496,24 +5736,24 @@ function pageStructure(bodyHTML) {
 
     // structureSections() fills the overview. Emit the pane empty under 'inset',
     // which puts the overview in the article.
-    const mainAlign = alignment('main_nav');
+    const mainAlign = elementAlignment('main_nav');
     const inset = (mainAlign === 'inset');
     const main = '<main id="main">' +
-        entag('nav', decoration('start') + (inset ? '' : '<div class="longTOC"></div>') + decoration('end'),
+        entag('nav', decorationHTML('start') + (inset ? '' : '<div class="longTOC"></div>') + decorationHTML('end'),
               'id="main_nav" aria-label="' + keyword('Contents') + '" data-align="' +
               (inset ? 'none' : mainAlign) + '" data-layout="' + listLayout('main_nav') + '"') +
         content + '</main>';
 
     return colorSchemeControlHTML() +
         entag('header', contentToHTML(option('site_header', 'content')),
-                 'id="site_header" data-align="' + alignment('site_header') +
+                 'id="site_header" data-align="' + elementAlignment('site_header') +
                  '" data-layout="' + listLayout('site_header') + '"') +
         entag('nav', contentToHTML(option('site_nav', 'content')),
               'id="site_nav" aria-label="' + keyword('Site') + '" data-align="' +
-              alignment('site_nav') + '" data-layout="' + listLayout('site_nav') + '"') +
+              elementAlignment('site_nav') + '" data-layout="' + listLayout('site_nav') + '"') +
         main +
         entag('footer', contentToHTML(option('site_footer', 'content')),
-              'id="site_footer" data-align="' + alignment('site_footer') +
+              'id="site_footer" data-align="' + elementAlignment('site_footer') +
               '" data-layout="' + listLayout('site_footer') + '"');
 }
 
@@ -5547,7 +5787,7 @@ function initialColorSchemeName() {
     let stored = null;
     try {
         stored = window.localStorage.getItem(COLOR_SCHEME_STORAGE_KEY);
-    } catch (ignored) {
+    } catch {
         // Storage is disabled or unavailable; keep the theme's setting
     }
 
@@ -5558,6 +5798,7 @@ function initialColorSchemeName() {
 
 /** Set color-scheme on the root element. The stylesheet stays, and the page
     restyles without a re-render. */
+/** @param {string} name */
 function applyColorScheme(name) {
     const named = COLOR_SCHEMES.find(function (candidate) { return candidate.name === name; });
     if (! named) {
@@ -5567,8 +5808,9 @@ function applyColorScheme(name) {
 
     document.documentElement.style.colorScheme = entry.scheme;
 
-    const button = document.getElementById('mdColorScheme');
-    if (button) {
+    // colorSchemeControlHTML() emits the button exactly when this option is on
+    if (option('enableColorSchemeChoice')) {
+        const button = /** @type {HTMLElement} */ (document.getElementById('mdColorScheme'));
         button.textContent = entry.glyph;
         button.dataset.scheme = entry.name;
     }
@@ -5596,6 +5838,9 @@ const PREVIEW_OFFSET_PX = 10;
 const PREVIEW_MARGIN_PX = 10;
 
 
+/** @param {{x: number, y: number}} point
+    @param {{left: number, right: number, top: number, bottom: number}} rect
+    @param {number} slack */
 function pointNearRect(point, rect, slack) {
     return (point.x >= rect.left - slack) && (point.x <= rect.right + slack) &&
         (point.y >= rect.top - slack) && (point.y <= rect.bottom + slack);
@@ -5605,6 +5850,9 @@ function pointNearRect(point, rect, slack) {
 /** Keep the preview while the pointer is near the link, near the box, or in the
     rectangle between them. The rectangle makes a diagonal move from the link to
     the box safe; with a timer alone, the pointer must cross the beak. */
+/** @param {{x: number, y: number}} point
+    @param {DOMRect} linkRect
+    @param {DOMRect} boxRect */
 function pointerKeepsPreview(point, linkRect, boxRect) {
     if (pointNearRect(point, linkRect, PREVIEW_GRACE_PX)) { return true; }
     if (pointNearRect(point, boxRect, PREVIEW_GRACE_PX)) { return true; }
@@ -5627,6 +5875,7 @@ function pointerKeepsPreview(point, linkRect, boxRect) {
 
     The renderer writes `data-preview="block"` on its references to figures,
     tables, and diagrams. */
+/** @param {HTMLAnchorElement} link */
 function previewKind(link) {
     const samePage = link.hash &&
           (link.href.split('#')[0] === window.location.href.split('#')[0]);
@@ -5636,6 +5885,9 @@ function previewKind(link) {
 
 
 /** Open the box into the larger half of the window */
+/** @param {DOMRect} linkRect
+    @param {number} boxWidth
+    @param {number} boxHeight */
 function previewPlacement(linkRect, boxWidth, boxHeight) {
     const below = linkRect.top + (linkRect.height / 2) < window.innerHeight / 2;
     const top = below ?
@@ -5652,6 +5904,8 @@ function previewPlacement(linkRect, boxWidth, boxHeight) {
 }
 
 
+/** @param {HTMLElement} frame
+    @param {string} url */
 function buildPreviewContent(frame, url) {
     const bare = url.toLowerCase().split('?')[0].split('#')[0];
     const isImage = /\.(png|jpe?g|gif|svg|webp|bmp|ico)$/.test(bare);
@@ -5700,16 +5954,22 @@ function installLinkPreview() {
     document.body.appendChild(box);
 
     // Preview state. Read the rest from the DOM or the pointer when needed.
+    /** @type {HTMLAnchorElement | null} */
     let previewedLink = null;
+    /** @type {string | null} */
     let previewedURL = null;
+    /** @type {HTMLIFrameElement | null} */
     let previewIframe = null;
-    let buildTimeout = null;
-    let showTimeout = null;
-    let abandonTimeout = null;
+    /** @type {number | undefined} */
+    let buildTimeout = undefined;
+    /** @type {number | undefined} */
+    let showTimeout = undefined;
+    /** @type {number | undefined} */
+    let abandonTimeout = undefined;
 
     function clearTimers() {
         [buildTimeout, showTimeout, abandonTimeout].forEach(clearTimeout);
-        buildTimeout = showTimeout = abandonTimeout = null;
+        buildTimeout = showTimeout = abandonTimeout = undefined;
     }
 
     function hidePreview() {
@@ -5728,6 +5988,7 @@ function installLinkPreview() {
     }
 
     /** Fill and place the box, and leave it hidden */
+    /** @param {HTMLAnchorElement} link */
     function buildPreview(link) {
         previewedURL = link.href;
         urlText.textContent = previewedURL;
@@ -5752,15 +6013,21 @@ function installLinkPreview() {
     // content
     const PREVIEWABLE_PROTOCOLS = new Set(['http:', 'https:', 'file:']);
 
+    /** Return the anchor the pointer entered on, or null if it is not a previewable
+        link.
+        @param {MouseEvent} event
+        @returns {HTMLAnchorElement | null} */
     function previewableLink(event) {
-        let node = event.target;
+        /** @type {Element | null} */
+        let node = event.target instanceof Element ? event.target : null;
         while (node && (node.tagName !== 'A')) { node = node.parentElement; }
-        if (! node) { return null; }
+        if (! (node instanceof HTMLAnchorElement)) { return null; }
 
         // The renderer sets nopreview on overview entries and image links, and an
         // author can set it on any link
         if (node.closest('.nopreview')) { return null; }
 
+        /** @type {Element | null} */
         let ancestor = node;
         let insideDocument = false;
         while (ancestor) {
@@ -5812,7 +6079,7 @@ function installLinkPreview() {
                                 box.getBoundingClientRect())) {
             if (abandonTimeout) {
                 clearTimeout(abandonTimeout);
-                abandonTimeout = null;
+                abandonTimeout = undefined;
             }
             return;
         }
@@ -5829,8 +6096,9 @@ function installLinkPreview() {
     });
 
     document.addEventListener('click', function (event) {
-        if (previewedLink && ! box.contains(event.target) &&
-            ! previewedLink.contains(event.target)) {
+        const target = event.target instanceof Node ? event.target : null;
+        if (previewedLink && ! box.contains(target) &&
+            ! previewedLink.contains(target)) {
             hidePreview();
         }
     });
@@ -5852,19 +6120,22 @@ function installLinkPreview() {
 function installPaneInsetMeasurement() {
     const header = document.getElementById('site_header');
     const main = document.getElementById('main');
-    if (! header || ! main) { return; }
+    if (header === null) { throw new Error('#site_header is missing'); }
+    if (main === null) { throw new Error('#main is missing'); }
 
     const root = document.documentElement;
     const body = document.body;
+    /** @type {number | null} */
     let publishedTopPixels = null;
+    /** @type {number | null} */
     let publishedBottomPixels = null;
 
     function publish() {
         // A sticky element pins at its border box, which a pane must clear
-        const topPixels = header.getBoundingClientRect().height;
+        const topPixels = /** @type {HTMLElement} */ (header).getBoundingClientRect().height;
 
         // The body has no padding, so one subtraction measures both rows below #main
-        const bottomPixels = body.getBoundingClientRect().bottom - main.getBoundingClientRect().bottom;
+        const bottomPixels = body.getBoundingClientRect().bottom - /** @type {HTMLElement} */ (main).getBoundingClientRect().bottom;
 
         // Write only on change, so that a theme whose header height depends on
         // --pane-top settles instead of driving the observer in a loop
@@ -5894,26 +6165,29 @@ function installPaneInsetMeasurement() {
     and the bar shows only on overflow. A sideways wheel or touch gesture on the
     element scrolls the bar. */
 function installScrollBars() {
-    const boxArray = toArray(document.querySelectorAll('.md .scrollable'));
+    // The CSS rule and both builders make each .md .scrollable an HTML element
+    const boxArray = /** @type {HTMLElement[]} */ (toArray(document.querySelectorAll('.md .scrollable')));
     if (boxArray.length === 0) { return; }
 
     const boxByElement = new Map();
-    function fit(box) {
+    /** @param {{box: HTMLElement, content: HTMLElement, spacer: HTMLElement}} scrollBox */
+    function fit(scrollBox) {
         // Use the bounding rectangle, because a diagram <svg> has no offsetWidth.
         // translate leaves the width unchanged.
-        const contentWidth = box.firstElementChild.getBoundingClientRect().width;
-        box.lastElementChild.firstElementChild.style.width = contentWidth + 'px';
-        box.classList.toggle('overflowing', contentWidth > box.clientWidth);
+        const contentWidth = scrollBox.content.getBoundingClientRect().width;
+        scrollBox.spacer.style.width = contentWidth + 'px';
+        scrollBox.box.classList.toggle('overflowing', contentWidth > scrollBox.box.clientWidth);
     }
     const observer = new ResizeObserver(function (entryArray) {
         for (const entry of entryArray) { fit(boxByElement.get(entry.target)); }
     });
 
     for (const box of boxArray) {
-        const content = box.firstElementChild;
+        const content = /** @type {HTMLElement} */ (box.firstElementChild);
         const bar = document.createElement('div');
         bar.className = 'scrollbar';
-        bar.appendChild(document.createElement('div'));
+        const spacer = document.createElement('div');
+        bar.appendChild(spacer);
         box.appendChild(bar);
         box.classList.add('barred');
 
@@ -5928,7 +6202,9 @@ function installScrollBars() {
             }
         }, {passive: false});
 
-        let touchX = 0, touchY = 0, touchScrollLeft = 0, touchIsHorizontal = null;
+        let touchX = 0, touchY = 0, touchScrollLeft = 0;
+        /** @type {boolean | null} */
+        let touchIsHorizontal = null;
         content.addEventListener('touchstart', function (event) {
             touchX = event.touches[0].clientX;
             touchY = event.touches[0].clientY;
@@ -5946,8 +6222,9 @@ function installScrollBars() {
             }
         }, {passive: false});
 
-        boxByElement.set(box, box);
-        boxByElement.set(content, box);
+        const scrollBox = { box, content, spacer };
+        boxByElement.set(box, scrollBox);
+        boxByElement.set(content, scrollBox);
         observer.observe(box);
         observer.observe(content);
     }
@@ -5960,8 +6237,11 @@ function installScrollBars() {
 const READING_LINE_SLOP_PIXELS = 64;
 
 /** A reinstall disconnects these, so that one set of observers exists */
+/** @type {IntersectionObserver|null} */
 let readingPositionIntersectionObserver = null;
+/** @type {ResizeObserver|null} */
 let readingPositionResizeObserver = null;
+/** @type {((event: HashChangeEvent) => void)|null} */
 let readingPositionHashListener = null;
 
 
@@ -5986,17 +6266,20 @@ function installReadingPositionMark() {
     const overview = document.querySelector('.longTOC, .insetTOC');
     if (! overview) { return; }
 
+    /** @type {Array<{header: Element, link: Element}>} */
     const entryArray = [];
     toArray(overview.querySelectorAll('a[href^="#"]')).forEach(function (link) {
         // Use the raw href, which mangle() encoded. link.hash decodes it, and then
         // a non-ASCII heading fails to match its anchor.
-        const anchor = document.getElementsByName(link.getAttribute('href').ss(1))[0];
+        // The selector requires href
+        const anchor = document.getElementsByName(/** @type {string} */ (link.getAttribute('href')).ss(1))[0];
         if (! anchor) { return; }
 
         // After the rebuild, the anchor is the header's first child. Before it, the
         // anchor precedes the header, and an alias can add an anchor between them.
         let header = anchor.closest('h2,h3,h4,h5,h6');
-        for (let element = anchor; ! header && element; element = element.nextElementSibling) {
+        for (let element = /** @type {Element|null} */ (anchor); ! header && element;
+             element = element.nextElementSibling) {
             if (/^H[2-6]$/.test(element.tagName)) { header = element; }
             else if (element.tagName !== 'A') { break; }
         }
@@ -6006,13 +6289,16 @@ function installReadingPositionMark() {
 
     if (entryArray.length === 0) { return; }
 
+    /** @type {Element|null} */
     let markedLink = null;
-    let connectedLinePixels = null;
+    // NaN until connect() sets it, so the first comparison in connect() always proceeds
+    let connectedLinePixels = NaN;
 
     /** Read every header's rectangle, because a jumping scroll can move a header
         past the line while its intersection ratio stays above zero. Skip an
         unrendered header, such as one in a folded section, which measures all
         zeros. */
+    /** @param {number} linePixels */
     function mark(linePixels) {
         let lastAbove = -1;
         for (let i = 0; i < entryArray.length; ++i) {
@@ -6045,11 +6331,12 @@ function installReadingPositionMark() {
 
         // The observer triggers mark(), which reads every header. Threshold 1 fires
         // as a header's top crosses the line, and 0 as its bottom leaves.
-        readingPositionIntersectionObserver = new IntersectionObserver(function () {
+        const observer = new IntersectionObserver(function () {
             mark(linePixels);
         }, {rootMargin: '-' + linePixels + 'px 0px 0px 0px', threshold: [0, 1]});
+        readingPositionIntersectionObserver = observer;
 
-        entryArray.forEach(function (entry) { readingPositionIntersectionObserver.observe(entry.header); });
+        entryArray.forEach(function (entry) { observer.observe(entry.header); });
 
         mark(linePixels);
     }
@@ -6063,10 +6350,9 @@ function installReadingPositionMark() {
     // Reconnect when the header changes height, which moves the line: a rewrap,
     // a font load, or a theme restyle
     const header = document.getElementById('site_header');
-    if (header) {
-        readingPositionResizeObserver = new ResizeObserver(connect);
-        readingPositionResizeObserver.observe(header, {box: 'border-box'});
-    }
+    if (header === null) { throw new Error('#site_header is missing'); }
+    readingPositionResizeObserver = new ResizeObserver(connect);
+    readingPositionResizeObserver.observe(header, {box: 'border-box'});
 }
 
 
@@ -6074,15 +6360,15 @@ function installReadingPositionMark() {
 function installColorSchemeControl() {
     let current = applyColorScheme(initialColorSchemeName());
 
-    const button = document.getElementById('mdColorScheme');
-    if (! button) { return; }
+    if (! option('enableColorSchemeChoice')) { return; }
+    const button = /** @type {HTMLElement} */ (document.getElementById('mdColorScheme'));
 
     button.addEventListener('click', function () {
         const index = COLOR_SCHEMES.findIndex(function (entry) { return entry.name === current; });
         current = applyColorScheme(COLOR_SCHEMES[(index + 1) % COLOR_SCHEMES.length].name);
         try {
             window.localStorage.setItem(COLOR_SCHEME_STORAGE_KEY, current);
-        } catch (ignored) {
+        } catch {
             // Storage is disabled; the choice lasts for this page view
         }
     });
@@ -6090,6 +6376,7 @@ function installColorSchemeControl() {
 
 
 /** Workaround for IE11 */
+/** @param {string} s */
 function strToArray(s) {
     if (Array.from) {
         return Array.from(s);
@@ -6107,6 +6394,7 @@ function strToArray(s) {
    unicode characters (which is not the same as JavaScript characters when high-index/escape
    characters are present).
 */
+/** @param {string} str */
 function equalizeLineLengths(str) {
     const lineArray = str.split('\n');
 
@@ -6136,6 +6424,7 @@ function equalizeLineLengths(str) {
 
 /** Finds the longest common whitespace prefix of all non-empty lines
     and then removes it */
+/** @param {string} str */
 function removeLeadingSpace(str) {
     const lineArray = str.split('\n');
 
@@ -6165,12 +6454,14 @@ function removeLeadingSpace(str) {
 }
 
 /** Returns true if this character is a "letter" under the ASCII definition */
+/** @param {string} c */
 function isASCIILetter(c) {
     const code = c.charCodeAt(0);
     return ((code >= 65) && (code <= 90)) || ((code >= 97) && (code <= 122));
 }
 
 // Helper function to detect if content looks like an ASCII diagram
+/** @param {string} content */
 function looksLikeDiagram(content) {
     // Content with an HTML tag is text
     if (content.match(/<[a-zA-Z][^>]*>/)) {
@@ -6178,12 +6469,11 @@ function looksLikeDiagram(content) {
     }
     
     const lines = content.split('\n');
-    if (lines.length < 3) return false;
+    if (lines.length < 3) { return false; }
     
     let totalChars = 0;
     let diagramChars = 0;
     let patternMatches = 0;
-    let verticalBars = 0;
     let verticalBarLines = 0;
     
     for (let i = 0; i < lines.length; ++i) {
@@ -6198,9 +6488,6 @@ function looksLikeDiagram(content) {
             }
             if ("|+-\\/.'*^v<>".indexOf(c) >= 0) {
                 ++diagramChars;
-            }
-            if (c === '|') {
-                ++verticalBars;
             }
         }
         
@@ -6228,6 +6515,8 @@ function looksLikeDiagram(content) {
 }
 
 
+/** @param {string} diagramString
+    @param {string} [outputFormat] */
 function diagramToSVG(diagramString, outputFormat) {
     // Clean up diagramString if line endings are ragged
     diagramString = equalizeLineLengths(diagramString);
@@ -6263,53 +6552,72 @@ function diagramToSVG(diagramString, outputFormat) {
     // A text run is letters joined by single spaces, apostrophes, and hyphens
     const LETTER_REGEXP                    = /\p{L}/u;
 
+    // A private-use character that stands in for an 'o' inside a word, so that the 'o'
+    // is not a point decoration. Write it by code point, because it is invisible
+    const HIDE_O = String.fromCharCode(0xE004);
+
+    /** @param {string} c */
     function isUndirectedVertex(c) { return UNDIRECTED_VERTEX_CHARACTERS.indexOf(c) + 1; }
+    /** @param {string} c */
     function isVertex(c)           { return VERTEX_CHARACTERS.indexOf(c) !== -1; }
+    /** @param {string} c */
     function isTopVertex(c)        { return isUndirectedVertex(c) || (c === '.'); }
+    /** @param {string} c */
     function isBottomVertex(c)     { return isUndirectedVertex(c) || (c === "'"); }
+    /** @param {string} c */
     function isVertexOrLeftDecoration(c){ return isVertex(c) || (c === '<') || isPoint(c); }
+    /** @param {string} c */
     function isVertexOrRightDecoration(c){return isVertex(c) || (c === '>') || isPoint(c); }
+    /** @param {string} c */
     function isArrowHead(c)        { return ARROW_HEAD_CHARACTERS.indexOf(c) + 1; }
+    /** @param {string} c */
     function isGray(c)             { return GRAY_CHARACTERS.indexOf(c) + 1; }
+    /** @param {string} c */
     function isTri(c)              { return TRI_CHARACTERS.indexOf(c) + 1; }
 
     // "D" = Diagonal slash (/), "B" = diagonal Backslash (\)
     // Characters that may appear anywhere on a solid line
+    /** @param {string} c */
     function isSolidHLine(c)       { return (c === '-') || isUndirectedVertex(c) || isJump(c); }
+    /** @param {string} c */
     function isSolidVLineOrJumpOrPoint(c) { return isSolidVLine(c) || isJump(c) || isPoint(c); }
+    /** @param {string} c */
     function isSolidVLine(c)       { return (c === '|') || isUndirectedVertex(c); }
+    /** @param {string} c */
     function isSolidDLine(c)       { return (c === '/') || isUndirectedVertex(c) }
+    /** @param {string} c */
     function isSolidBLine(c)       { return (c === '\\') || isUndirectedVertex(c); }
+    /** @param {string} c */
     function isJump(c)             { return JUMP_CHARACTERS.indexOf(c) + 1; }
+    /** @param {string} c */
     function isPoint(c)            { return POINT_CHARACTERS.indexOf(c) + 1; }
+    /** @param {string} c */
     function isDecoration(c)       { return DECORATION_CHARACTERS.indexOf(c) + 1; }
-    function isEmpty(c)            { return c === ' '; }
+    /** @param {string} c */
     function isRunLetter(c)        { return LETTER_REGEXP.test(c); }
+    /** @param {string} c */
     function isRunJoiner(c)        { return (c === ' ') || (c === "'") || (c === '-'); }
+    /** @param {string} c */
     function isGlyphLetter(c)      { return isRunLetter(c) && (isPoint(c) || isArrowHead(c)); }
    
     ///////////////////////////////////////////////////////////////////////////////
     // Math library
 
-    /** Invoke as new Vec2(v) to clone or new Vec2(x, y) to create from coordinates.
-        Can also invoke without new for brevity. */
-    function Vec2(x, y) {
-        // Detect when being run without new
-        if (! (this instanceof Vec2)) { return new Vec2(x, y); }
+    /** @typedef {{x: number, y: number}} Point */
 
-        if (y === undefined) {
-            if (x === undefined) { x = y = 0; } 
-            else if (x instanceof Vec2) { y = x.y; x = x.x; }
-            else { console.error("Vec2 requires one Vec2 or (x, y) as an argument"); }
+    class Vec2 {
+        /** @param {number} x
+            @param {number} y */
+        constructor(x, y) {
+            this.x = x;
+            this.y = y;
+            Object.seal(this);
         }
-        this.x = x;
-        this.y = y;
-        Object.seal(this);
-    }
 
-    /** Returns an SVG representation */
-    Vec2.prototype.toString = Vec2.prototype.toSVG = 
-        function () { return '' + (this.x * SCALE) + ',' + (this.y * SCALE * ASPECT) + ' '; };
+        /** Returns an SVG representation */
+        toSVG() { return '' + (this.x * SCALE) + ',' + (this.y * SCALE * ASPECT) + ' '; }
+    }
+    Vec2.prototype.toString = Vec2.prototype.toSVG;
 
     /** Converts a "rectangular" string defined by newlines into 2D
         array of characters. Grids are immutable. */
@@ -6326,7 +6634,7 @@ function diagramToSVG(diagramString, outputFormat) {
         };
 
         // Elements are true when consumed
-        grid._used   = [];
+        grid._used   = /** @type {boolean[]} */ ([]);
 
         grid.height  = str.split('\n').length;
         if (str[str.length - 1] === '\n') { --grid.height; }
@@ -6337,29 +6645,27 @@ function diagramToSVG(diagramString, outputFormat) {
         str = strToArray(str);
         grid.width = str.indexOf('\n');
 
-        /** Mark this location. Takes a Vec2 or (x, y) */
+        /** Mark this location
+            @param {number} x
+            @param {number} y */
         grid.setUsed = function (x, y) {
-            if (y === undefined) {
-                if (x instanceof Vec2) { y = x.y; x = x.x; }
-                else { console.error('grid requires either a Vec2 or (x, y)'); }
-            }
             if ((x >= 0) && (x < grid.width) && (y >= 0) && (y < grid.height)) {
                 // Match the source string indexing
                 grid._used[y * (grid.width + 1) + x] = true;
             }
         };
         
+
+        /** @param {number} x
+            @param {number} y */
         grid.isUsed = function (x, y) {
-            if (y === undefined) {
-                if (x instanceof Vec2) { y = x.y; x = x.x; }
-                else { console.error('grid requires either a Vec2 or (x, y)'); }
-            }
             return (this._used[y * (this.width + 1) + x] === true);
         };
         
-        /** Returns true if there is a solid vertical line passing through (x, y) */
+        /** Returns true if there is a solid vertical line passing through (x, y)
+            @param {number} x
+            @param {number} y */
         grid.isSolidVLineAt = function (x, y) {
-            if (y === undefined) { y = x.x; x = x.x; }
             
             const up = grid(x, y - 1);
             const c  = grid(x, y);
@@ -6393,9 +6699,10 @@ function diagramToSVG(diagramString, outputFormat) {
     
     
         /** Returns true if there is a solid middle (---) horizontal line
-            passing through (x, y). Ignores underscores. */
+            passing through (x, y). Ignores underscores.
+            @param {number} x
+            @param {number} y */
         grid.isSolidHLineAt = function (x, y) {
-            if (y === undefined) { y = x.x; x = x.x; }
             
             const ltlt = grid(x - 2, y);
             const lt   = grid(x - 1, y);
@@ -6429,9 +6736,10 @@ function diagramToSVG(diagramString, outputFormat) {
         };
         
         
-        /** Returns true if there is a solid backslash line passing through (x, y) */
+        /** Returns true if there is a solid backslash line passing through (x, y)
+            @param {number} x
+            @param {number} y */
         grid.isSolidBLineAt = function (x, y) {
-            if (y === undefined) { y = x.x; x = x.x; }
             const c = grid(x, y);
             const lt = grid(x - 1, y - 1);
             const rt = grid(x + 1, y + 1);
@@ -6452,12 +6760,15 @@ function diagramToSVG(diagramString, outputFormat) {
             } else if (isVertex(c) || isPoint(c) || (c === '|')) {
                 return isSolidBLine(lt) || isSolidBLine(rt);
             }
+
+            return false;
         };
         
 
-        /** Returns true if there is a solid diagonal line passing through (x, y) */
+        /** Returns true if there is a solid diagonal line passing through (x, y)
+            @param {number} x
+            @param {number} y */
         grid.isSolidDLineAt = function (x, y) {
-            if (y === undefined) { y = x.x; x = x.x; }
             
             const c = grid(x, y);
             const lt = grid(x - 1, y + 1);
@@ -6492,361 +6803,446 @@ function diagramToSVG(diagramString, outputFormat) {
     
     /** A 1D curve. If C is specified, the result is a bezier with
         that as the tangent control point */
-    function Path(A, B, C, D, dashed) {
-        if (! ((A instanceof Vec2) && (B instanceof Vec2))) {
-            console.error('Path constructor requires at least two Vec2s');
+    class Path {
+        /** @param {Point} A
+            @param {Point} B
+            @param {Point} [C]
+            @param {Point} [D]
+            @param {boolean} [dashed] */
+        constructor(A, B, C, D, dashed) {
+            if (! ((A instanceof Vec2) && (B instanceof Vec2))) {
+                console.error('Path constructor requires at least two Vec2s');
+            }
+            this.A = A;
+            this.B = B;
+            if (C) {
+                this.C = C;
+                if (D) {
+                    this.D = D;
+                } else {
+                    this.D = C;
+                }
+            }
+
+            this.dashed = dashed || false;
+
+            Object.freeze(this);
         }
-        this.A = A;
-        this.B = B;
-        if (C) {
-            this.C = C;
-            if (D) {
-                this.D = D;
+
+        isVertical() {
+            return this.B.x === this.A.x;
+        }
+
+        isHorizontal() {
+            return this.B.y === this.A.y;
+        }
+
+        /** Diagonal lines look like: / See also backDiagonal */
+        isDiagonal() {
+            const dx = this.B.x - this.A.x;
+            const dy = this.B.y - this.A.y;
+            return (abs(dy + dx) < EPSILON);
+        }
+
+        isBackDiagonal() {
+            const dx = this.B.x - this.A.x;
+            const dy = this.B.y - this.A.y;
+            return (abs(dy - dx) < EPSILON);
+        }
+
+        isCurved() {
+            return this.C !== undefined;
+        }
+
+        /** Does this path have any end at (x, y)
+            @param {number | Point} x
+            @param {number} [y] */
+        endsAt(x, y) {
+            if (y === undefined) { y = /** @type {Point} */ (x).y; x = /** @type {Point} */ (x).x; }
+            return ((this.A.x === x) && (this.A.y === y)) ||
+                ((this.B.x === x) && (this.B.y === y));
+        }
+
+        /** Does this path have an up end at (x, y)
+            @param {number | Point} x
+            @param {number} [y] */
+        upEndsAt(x, y) {
+            if (y === undefined) { y = /** @type {Point} */ (x).y; x = /** @type {Point} */ (x).x; }
+            return this.isVertical() && (this.A.x === x) && (min(this.A.y, this.B.y) === y);
+        }
+
+        /** Does this path have an up end at (x, y)
+            @param {number | Point} x
+            @param {number} [y] */
+        diagonalUpEndsAt(x, y) {
+            if (! this.isDiagonal()) { return false; }
+            if (y === undefined) { y = /** @type {Point} */ (x).y; x = /** @type {Point} */ (x).x; }
+            if (this.A.y < this.B.y) {
+                return (this.A.x === x) && (this.A.y === y);
             } else {
-                this.D = C;
+                return (this.B.x === x) && (this.B.y === y);
             }
         }
 
-        this.dashed = dashed || false;
+        /** Does this path have a down end at (x, y)
+            @param {number | Point} x
+            @param {number} [y] */
+        diagonalDownEndsAt(x, y) {
+            if (! this.isDiagonal()) { return false; }
+            if (y === undefined) { y = /** @type {Point} */ (x).y; x = /** @type {Point} */ (x).x; }
+            if (this.B.y < this.A.y) {
+                return (this.A.x === x) && (this.A.y === y);
+            } else {
+                return (this.B.x === x) && (this.B.y === y);
+            }
+        }
 
-        Object.freeze(this);
+        /** Does this path have an up end at (x, y)
+            @param {number | Point} x
+            @param {number} [y] */
+        backDiagonalUpEndsAt(x, y) {
+            if (! this.isBackDiagonal()) { return false; }
+            if (y === undefined) { y = /** @type {Point} */ (x).y; x = /** @type {Point} */ (x).x; }
+            if (this.A.y < this.B.y) {
+                return (this.A.x === x) && (this.A.y === y);
+            } else {
+                return (this.B.x === x) && (this.B.y === y);
+            }
+        }
+
+        /** Does this path have a down end at (x, y)
+            @param {number | Point} x
+            @param {number} [y] */
+        backDiagonalDownEndsAt(x, y) {
+            if (! this.isBackDiagonal()) { return false; }
+            if (y === undefined) { y = /** @type {Point} */ (x).y; x = /** @type {Point} */ (x).x; }
+            if (this.B.y < this.A.y) {
+                return (this.A.x === x) && (this.A.y === y);
+            } else {
+                return (this.B.x === x) && (this.B.y === y);
+            }
+        }
+
+        /** Does this path have a down end at (x, y)
+            @param {number | Point} x
+            @param {number} [y] */
+        downEndsAt(x, y) {
+            if (y === undefined) { y = /** @type {Point} */ (x).y; x = /** @type {Point} */ (x).x; }
+            return this.isVertical() && (this.A.x === x) && (max(this.A.y, this.B.y) === y);
+        }
+
+        /** Does this path have a left end at (x, y)
+            @param {number | Point} x
+            @param {number} [y] */
+        leftEndsAt(x, y) {
+            if (y === undefined) { y = /** @type {Point} */ (x).y; x = /** @type {Point} */ (x).x; }
+            return this.isHorizontal() && (this.A.y === y) && (min(this.A.x, this.B.x) === x);
+        }
+
+        /** Does this path have a right end at (x, y)
+            @param {number | Point} x
+            @param {number} [y] */
+        rightEndsAt(x, y) {
+            if (y === undefined) { y = /** @type {Point} */ (x).y; x = /** @type {Point} */ (x).x; }
+            return this.isHorizontal() && (this.A.y === y) && (max(this.A.x, this.B.x) === x);
+        }
+
+        /** @param {number | Point} x
+            @param {number} [y] */
+        verticalPassesThrough(x, y) {
+            if (y === undefined) { y = /** @type {Point} */ (x).y; x = /** @type {Point} */ (x).x; }
+            return this.isVertical() &&
+                (this.A.x === x) &&
+                (min(this.A.y, this.B.y) <= y) &&
+                (max(this.A.y, this.B.y) >= y);
+        }
+
+        /** @param {number | Point} x
+            @param {number} [y] */
+        horizontalPassesThrough(x, y) {
+            if (y === undefined) { y = /** @type {Point} */ (x).y; x = /** @type {Point} */ (x).x; }
+            const px = /** @type {number} */ (x);
+            return this.isHorizontal() &&
+                (this.A.y === y) &&
+                (min(this.A.x, this.B.x) <= px) &&
+                (max(this.A.x, this.B.x) >= px);
+        }
+
+        /** Returns a string suitable for inclusion in an SVG tag */
+        toSVG() {
+            let svg = '<path d="M ' + this.A;
+
+            if (this.isCurved()) {
+                svg += 'C ' + this.C + this.D + this.B;
+            } else {
+                svg += 'L ' + this.B;
+            }
+            svg += '" style="fill:none;"';
+            if (this.dashed) {
+                svg += ' stroke-dasharray="3,6"';
+            }
+            svg += '/>';
+            return svg;
+        }
     }
 
-    const _ = Path.prototype;
-    _.isVertical = function () {
-        return this.B.x === this.A.x;
-    };
 
-    _.isHorizontal = function () {
-        return this.B.y === this.A.y;
-    };
-
-    /** Diagonal lines look like: / See also backDiagonal */
-    _.isDiagonal = function () {
-        const dx = this.B.x - this.A.x;
-        const dy = this.B.y - this.A.y;
-        return (abs(dy + dx) < EPSILON);
-    };
-
-    _.isBackDiagonal = function () {
-        const dx = this.B.x - this.A.x;
-        const dy = this.B.y - this.A.y;
-        return (abs(dy - dx) < EPSILON);
-    };
-
-    _.isCurved = function () {
-        return this.C !== undefined;
-    };
-
-    /** Does this path have any end at (x, y) */
-    _.endsAt = function (x, y) {
-        if (y === undefined) { y = x.y; x = x.x; }
-        return ((this.A.x === x) && (this.A.y === y)) ||
-            ((this.B.x === x) && (this.B.y === y));
-    };
-
-    /** Does this path have an up end at (x, y) */
-    _.upEndsAt = function (x, y) {
-        if (y === undefined) { y = x.y; x = x.x; }
-        return this.isVertical() && (this.A.x === x) && (min(this.A.y, this.B.y) === y);
-    };
-
-    /** Does this path have an up end at (x, y) */
-    _.diagonalUpEndsAt = function (x, y) {
-        if (! this.isDiagonal()) { return false; }
-        if (y === undefined) { y = x.y; x = x.x; }
-        if (this.A.y < this.B.y) {
-            return (this.A.x === x) && (this.A.y === y);
-        } else {
-            return (this.B.x === x) && (this.B.y === y);
+    /** Returns true if method(x, y) returns true on any element of pathArray.
+        @param {Path[]} pathArray
+        @param {EndTest} method
+        @param {number | Point} x
+        @param {number} [y] */
+    function filterAny(pathArray, method, x, y) {
+        for (let i = 0; i < pathArray.length; ++i) {
+            if (method.call(pathArray[i], x, y)) { return true; }
         }
-    };
-
-    /** Does this path have a down end at (x, y) */
-    _.diagonalDownEndsAt = function (x, y) {
-        if (! this.isDiagonal()) { return false; }
-        if (y === undefined) { y = x.y; x = x.x; }
-        if (this.B.y < this.A.y) {
-            return (this.A.x === x) && (this.A.y === y);
-        } else {
-            return (this.B.x === x) && (this.B.y === y);
-        }
-    };
-
-    /** Does this path have an up end at (x, y) */
-    _.backDiagonalUpEndsAt = function (x, y) {
-        if (! this.isBackDiagonal()) { return false; }
-        if (y === undefined) { y = x.y; x = x.x; }
-        if (this.A.y < this.B.y) {
-            return (this.A.x === x) && (this.A.y === y);
-        } else {
-            return (this.B.x === x) && (this.B.y === y);
-        }
-    };
-
-    /** Does this path have a down end at (x, y) */
-    _.backDiagonalDownEndsAt = function (x, y) {
-        if (! this.isBackDiagonal()) { return false; }
-        if (y === undefined) { y = x.y; x = x.x; }
-        if (this.B.y < this.A.y) {
-            return (this.A.x === x) && (this.A.y === y);
-        } else {
-            return (this.B.x === x) && (this.B.y === y);
-        }
-    };
-
-    /** Does this path have a down end at (x, y) */
-    _.downEndsAt = function (x, y) {
-        if (y === undefined) { y = x.y; x = x.x; }
-        return this.isVertical() && (this.A.x === x) && (max(this.A.y, this.B.y) === y);
-    };
-
-    /** Does this path have a left end at (x, y) */
-    _.leftEndsAt = function (x, y) {
-        if (y === undefined) { y = x.y; x = x.x; }
-        return this.isHorizontal() && (this.A.y === y) && (min(this.A.x, this.B.x) === x);
-    };
-
-    /** Does this path have a right end at (x, y) */
-    _.rightEndsAt = function (x, y) {
-        if (y === undefined) { y = x.y; x = x.x; }
-        return this.isHorizontal() && (this.A.y === y) && (max(this.A.x, this.B.x) === x);
-    };
-
-    _.verticalPassesThrough = function (x, y) {
-        if (y === undefined) { y = x.y; x = x.x; }
-        return this.isVertical() && 
-            (this.A.x === x) && 
-            (min(this.A.y, this.B.y) <= y) &&
-            (max(this.A.y, this.B.y) >= y);
+        return false;
     }
 
-    _.horizontalPassesThrough = function (x, y) {
-        if (y === undefined) { y = x.y; x = x.x; }
-        return this.isHorizontal() && 
-            (this.A.y === y) && 
-            (min(this.A.x, this.B.x) <= x) &&
-            (max(this.A.x, this.B.x) >= x);
-    }
-    
-    /** Returns a string suitable for inclusion in an SVG tag */
-    _.toSVG = function () {
-        let svg = '<path d="M ' + this.A;
-
-        if (this.isCurved()) {
-            svg += 'C ' + this.C + this.D + this.B;
-        } else {
-            svg += 'L ' + this.B;
-        }
-        svg += '" style="fill:none;"';
-        if (this.dashed) {
-            svg += ' stroke-dasharray="3,6"';
-        }
-        svg += '/>';
-        return svg;
-    };
-
+    /** A Path for which isCurved() is true has both control points
+        @typedef {Path & {C: Point, D: Point}} CurvedPath */
 
     /** A group of 1D curves. This was designed so that all of the
         methods can later be implemented in O(1) time, but it
         currently uses O(n) implementations for source code
         simplicity. */
-    function PathSet() {
-        this._pathArray = [];
-    }
+    class PathSet {
+        constructor() {
+            /** @type {Path[]} */
+            this._pathArray = [];
+        }
 
-    const PS = PathSet.prototype;
-    PS.insert = function (path) {
-        this._pathArray.push(path);
-    };
+        /** @param {Path} path */
+        insert(path) {
+            this._pathArray.push(path);
+        }
 
-    /** Returns a new method that returns true if method(x, y) 
-        returns true on any element of _pathAray */
-    function makeFilterAny(method) {
-        return function(x, y) {
+        // Each test below returns true if any path in the set satisfies the
+        // matching Path method. The path methods accept either (x, y) or a
+        // Point and normalize it themselves, so the arguments pass through.
+
+        /** True if an up line ends at these coordinates
+            @param {number | Point} x
+            @param {number} [y] */
+        upEndsAt(x, y) { return filterAny(this._pathArray, Path.prototype.upEndsAt, x, y); }
+
+        /** @param {number | Point} x
+            @param {number} [y] */
+        diagonalUpEndsAt(x, y) { return filterAny(this._pathArray, Path.prototype.diagonalUpEndsAt, x, y); }
+
+        /** @param {number | Point} x
+            @param {number} [y] */
+        backDiagonalUpEndsAt(x, y) { return filterAny(this._pathArray, Path.prototype.backDiagonalUpEndsAt, x, y); }
+
+        /** @param {number | Point} x
+            @param {number} [y] */
+        diagonalDownEndsAt(x, y) { return filterAny(this._pathArray, Path.prototype.diagonalDownEndsAt, x, y); }
+
+        /** @param {number | Point} x
+            @param {number} [y] */
+        backDiagonalDownEndsAt(x, y) { return filterAny(this._pathArray, Path.prototype.backDiagonalDownEndsAt, x, y); }
+
+        /** @param {number | Point} x
+            @param {number} [y] */
+        downEndsAt(x, y) { return filterAny(this._pathArray, Path.prototype.downEndsAt, x, y); }
+
+        /** @param {number | Point} x
+            @param {number} [y] */
+        leftEndsAt(x, y) { return filterAny(this._pathArray, Path.prototype.leftEndsAt, x, y); }
+
+        /** @param {number | Point} x
+            @param {number} [y] */
+        rightEndsAt(x, y) { return filterAny(this._pathArray, Path.prototype.rightEndsAt, x, y); }
+
+        /** @param {number | Point} x
+            @param {number} [y] */
+        endsAt(x, y) { return filterAny(this._pathArray, Path.prototype.endsAt, x, y); }
+
+        /** @param {number | Point} x
+            @param {number} [y] */
+        verticalPassesThrough(x, y) { return filterAny(this._pathArray, Path.prototype.verticalPassesThrough, x, y); }
+
+        /** @param {number | Point} x
+            @param {number} [y] */
+        horizontalPassesThrough(x, y) { return filterAny(this._pathArray, Path.prototype.horizontalPassesThrough, x, y); }
+
+        /** Returns an SVG string */
+        toSVG() {
+            let svg = '';
             for (let i = 0; i < this._pathArray.length; ++i) {
-                if (method.call(this._pathArray[i], x, y)) { return true; }
+                svg += this._pathArray[i].toSVG() + '\n';
             }
-            // Fall through: return undefined == false
+            return svg;
         }
     }
 
-    // True if an up line ends at these coordinates. Recall that the
-    // variable _ is bound to the Path prototype still.
-    PS.upEndsAt                = makeFilterAny(_.upEndsAt);
-    PS.diagonalUpEndsAt        = makeFilterAny(_.diagonalUpEndsAt);
-    PS.backDiagonalUpEndsAt    = makeFilterAny(_.backDiagonalUpEndsAt);
-    PS.diagonalDownEndsAt      = makeFilterAny(_.diagonalDownEndsAt);
-    PS.backDiagonalDownEndsAt  = makeFilterAny(_.backDiagonalDownEndsAt);
-    PS.downEndsAt              = makeFilterAny(_.downEndsAt);
-    PS.leftEndsAt              = makeFilterAny(_.leftEndsAt);
-    PS.rightEndsAt             = makeFilterAny(_.rightEndsAt);
-    PS.endsAt                  = makeFilterAny(_.endsAt);
-    PS.verticalPassesThrough   = makeFilterAny(_.verticalPassesThrough);
-    PS.horizontalPassesThrough = makeFilterAny(_.horizontalPassesThrough);
 
-    /** Returns an SVG string */
-    PS.toSVG = function () {
-        let svg = '';
-        for (let i = 0; i < this._pathArray.length; ++i) {
-            svg += this._pathArray[i].toSVG() + '\n';
+    class DecorationSet {
+        constructor() {
+            /** @type {{C: Point, type: string, angle: number}[]} */
+            this._decorationArray = [];
         }
-        return svg;
-    };
 
+        /** angle is the angle in degrees to rotate the result
+            @param {number} x
+            @param {number} y
+            @param {string} type
+            @param {number} [angle] */
+        insert(x, y, type, angle) {
+            if (! isDecoration(type)) {
+                console.error('Illegal decoration character: ' + type);
+            }
+            const d = {C: new Vec2(x, y), type: type, angle:angle || 0};
 
-    function DecorationSet() {
-        this._decorationArray = [];
-    }
+            // Put arrows at the front and points at the back so that
+            // arrows always draw under points
 
-    const DS = DecorationSet.prototype;
-
-    /** insert(x, y, type, <angle>)  
-        insert(vec, type, <angle>)
-
-        angle is the angle in degrees to rotate the result */
-    DS.insert = function(x, y, type, angle) {
-        if (type === undefined) { type = y; y = x.y; x = x.x; }
-
-        if (! isDecoration(type)) {
-            console.error('Illegal decoration character: ' + type); 
-        }
-        const d = {C: Vec2(x, y), type: type, angle:angle || 0};
-
-        // Put arrows at the front and points at the back so that
-        // arrows always draw under points
-
-        if (isPoint(type)) {
-            this._decorationArray.push(d);
-        } else {
-            this._decorationArray.unshift(d);
-        }
-    };
-
-
-    DS.toSVG = function () {
-        let svg = '';
-        for (let i = 0; i < this._decorationArray.length; ++i) {
-            const decoration = this._decorationArray[i];
-            const C = decoration.C;
-            
-            if (isJump(decoration.type)) {
-                // Slide jumps
-                const dx = (decoration.type === ')') ? +0.75 : -0.75;
-                const up  = Vec2(C.x, C.y - 0.5);
-                const dn  = Vec2(C.x, C.y + 0.5);
-                const cup = Vec2(C.x + dx, C.y - 0.5);
-                const cdn = Vec2(C.x + dx, C.y + 0.5);
-
-                svg += '<path d="M ' + dn + ' C ' + cdn + cup + up + '" style="fill:none;"/>';
-
-            } else if (isPoint(decoration.type)) {
-                const cls = {'*':'closed', 'o':'open', '◌':'dotted', '○':'open', '◍':'shaded', '●':'closed'}[decoration.type];
-                svg += '<circle cx="' + (C.x * SCALE) + '" cy="' + (C.y * SCALE * ASPECT) +
-                       '" r="' + (SCALE - STROKE_WIDTH) + '" class="' + cls + 'dot"/>';
-            } else if (isGray(decoration.type)) {
-                
-                const shade = Math.round((3 - GRAY_CHARACTERS.indexOf(decoration.type)) * 63.75);
-                svg += '<rect x="' + ((C.x - 0.5) * SCALE) + '" y="' + ((C.y - 0.5) * SCALE * ASPECT) + '" width="' + SCALE + '" height="' + (SCALE * ASPECT) + '" stroke="none" fill="rgb(' + shade + ',' + shade + ',' + shade +')"/>';
-
-            } else if (isTri(decoration.type)) {
-                // 30-60-90 triangle
-                const index = TRI_CHARACTERS.indexOf(decoration.type);
-                let xs  = 0.5 - (index & 1);
-                const ys  = 0.5 - (index >> 1);
-                xs *= sign(ys);
-                const tip = Vec2(C.x + xs, C.y - ys);
-                const up  = Vec2(C.x + xs, C.y + ys);
-                const dn  = Vec2(C.x - xs, C.y + ys);
-                svg += '<polygon points="' + tip + up + dn + '" style="stroke:none"/>\n';
-            } else { // Arrow head
-                const tip = Vec2(C.x + 1, C.y);
-                const up =  Vec2(C.x - 0.5, C.y - 0.35);
-                const dn =  Vec2(C.x - 0.5, C.y + 0.35);
-                svg += '<polygon points="' + tip + up + dn + 
-                    '"  style="stroke:none" transform="rotate(' + decoration.angle + ',' + C + ')"/>\n';
+            if (isPoint(type)) {
+                this._decorationArray.push(d);
+            } else {
+                this._decorationArray.unshift(d);
             }
         }
-        return svg;
-    };
+
+        /** Returns an SVG string */
+        toSVG() {
+            let svg = '';
+            for (let i = 0; i < this._decorationArray.length; ++i) {
+                const decoration = this._decorationArray[i];
+                const C = decoration.C;
+
+                if (isJump(decoration.type)) {
+                    // Slide jumps
+                    const dx = (decoration.type === ')') ? +0.75 : -0.75;
+                    const up  = new Vec2(C.x, C.y - 0.5);
+                    const dn  = new Vec2(C.x, C.y + 0.5);
+                    const cup = new Vec2(C.x + dx, C.y - 0.5);
+                    const cdn = new Vec2(C.x + dx, C.y + 0.5);
+
+                    svg += '<path d="M ' + dn + ' C ' + cdn + cup + up + '" style="fill:none;"/>';
+
+                } else if (isPoint(decoration.type)) {
+                    const cls = {'*':'closed', 'o':'open', '◌':'dotted', '○':'open', '◍':'shaded', '●':'closed'}[decoration.type];
+                    svg += '<circle cx="' + (C.x * SCALE) + '" cy="' + (C.y * SCALE * ASPECT) +
+                           '" r="' + (SCALE - STROKE_WIDTH) + '" class="' + cls + 'dot"/>';
+                } else if (isGray(decoration.type)) {
+                    const shade = Math.round((3 - GRAY_CHARACTERS.indexOf(decoration.type)) * 63.75);
+                    svg += '<rect x="' + ((C.x - 0.5) * SCALE) + '" y="' + ((C.y - 0.5) * SCALE * ASPECT) + '" width="' + SCALE + '" height="' + (SCALE * ASPECT) + '" stroke="none" fill="rgb(' + shade + ',' + shade + ',' + shade +')"/>';
+
+                } else if (isTri(decoration.type)) {
+                    // 30-60-90 triangle
+                    const index = TRI_CHARACTERS.indexOf(decoration.type);
+                    let xs  = 0.5 - (index & 1);
+                    const ys  = 0.5 - (index >> 1);
+                    xs *= sign(ys);
+                    const tip = new Vec2(C.x + xs, C.y - ys);
+                    const up  = new Vec2(C.x + xs, C.y + ys);
+                    const dn  = new Vec2(C.x - xs, C.y + ys);
+                    svg += '<polygon points="' + tip + up + dn + '" style="stroke:none"/>\n';
+                } else { // Arrow head
+                    const tip = new Vec2(C.x + 1, C.y);
+                    const up =  new Vec2(C.x - 0.5, C.y - 0.35);
+                    const dn =  new Vec2(C.x - 0.5, C.y + 0.35);
+                    svg += '<polygon points="' + tip + up + dn +
+                        '"  style="stroke:none" transform="rotate(' + decoration.angle + ',' + C + ')"/>\n';
+                }
+            }
+            return svg;
+        }
+    }
 
     /** Text runs removed from the diagram before path processing */
-    function TextRunSet() {
-        this._textRunArray = [];
+    class TextRunSet {
+        constructor() {
+            /** @type {{A: Point, B: Point, text: string, alignment: string}[]} */
+            this._textRunArray = [];
+        }
+
+        /** A and B are the first and last cells of the text in the source. textAlignment
+            is the edge that the text is pinned to, and also the CSS class that sets
+            the matching text anchor.
+            @param {Point} A
+            @param {Point} B
+            @param {string} text
+            @param {string} textAlignment */
+        insert(A, B, text, textAlignment) {
+            this._textRunArray.push({A: A, B: B, text: text, alignment: textAlignment});
+        }
+
+        /** Returns an SVG string */
+        toSVG() {
+            let svg = '';
+            for (let i = 0; i < this._textRunArray.length; ++i) {
+                const textRun = this._textRunArray[i];
+
+                // The run's edges are half a cell beyond the centers of its end cells
+                let x;
+                if (textRun.alignment === 'left') {
+                    x = textRun.A.x - 0.5;
+                } else if (textRun.alignment === 'right') {
+                    x = textRun.B.x + 0.5;
+                } else {
+                    x = (textRun.A.x + textRun.B.x) / 2;
+                }
+
+                svg += '<text class="diagram-text ' + textRun.alignment + '" x="' + (x * SCALE) +
+                    '" y="' + (4 + textRun.A.y * SCALE * ASPECT) + '">' +
+                    escapeHTMLEntities(textRun.text) + '</text>\n';
+            }
+            return svg;
+        }
+
+        /** Copy each run to its source cells. The run fills its cells exactly, so
+            alignment has no effect in text output.
+            @param {string[][]} textArray */
+        toTextArray(textArray) {
+            for (let i = 0; i < this._textRunArray.length; ++i) {
+                const textRun = this._textRunArray[i];
+                const characterArray = strToArray(textRun.text);
+                for (let j = 0; j < characterArray.length; ++j) {
+                    textArray[textRun.A.y][textRun.A.x + j] = characterArray[j];
+                }
+            }
+        }
     }
-
-    const TRS = TextRunSet.prototype;
-
-    /** A and B are the first and last cells of the text in the source. alignment
-        is the edge that the text is pinned to, and also the CSS class that sets
-        the matching text anchor. */
-    TRS.insert = function (A, B, text, alignment) {
-        this._textRunArray.push({A: A, B: B, text: text, alignment: alignment});
-    };
-
-
-    /** Returns an SVG string */
-    TRS.toSVG = function () {
-        let svg = '';
-        for (let i = 0; i < this._textRunArray.length; ++i) {
-            const textRun = this._textRunArray[i];
-
-            // The run's edges are half a cell beyond the centers of its end cells
-            let x;
-            if (textRun.alignment === 'left') {
-                x = textRun.A.x - 0.5;
-            } else if (textRun.alignment === 'right') {
-                x = textRun.B.x + 0.5;
-            } else {
-                x = (textRun.A.x + textRun.B.x) / 2;
-            }
-
-            svg += '<text class="diagram-text ' + textRun.alignment + '" x="' + (x * SCALE) +
-                '" y="' + (4 + textRun.A.y * SCALE * ASPECT) + '">' +
-                escapeHTMLEntities(textRun.text) + '</text>\n';
-        }
-        return svg;
-    };
-
-
-    /** Copy each run to its source cells. The run fills its cells exactly, so
-        alignment has no effect in text output. */
-    TRS.toTextArray = function (textArray) {
-        for (let i = 0; i < this._textRunArray.length; ++i) {
-            const textRun = this._textRunArray[i];
-            const characterArray = strToArray(textRun.text);
-            for (let j = 0; j < characterArray.length; ++j) {
-                textArray[textRun.A.y][textRun.A.x + j] = characterArray[j];
-            }
-        }
-    };
 
     /** Closed regions bounded by paths, painted below the other diagram elements */
-    function RegionSet() {
-        this._regionArray = [];
-    }
-
-    const RS = RegionSet.prototype;
-
-    /** boundary: SVG path data for one closed region */
-    RS.insert = function (boundary) {
-        this._regionArray.push(boundary);
-    };
-
-
-    /** Returns an SVG string */
-    RS.toSVG = function () {
-        let svg = '';
-        for (let i = 0; i < this._regionArray.length; ++i) {
-            svg += '<path class="diagram-region" d="' + this._regionArray[i] + '"/>\n';
+    class RegionSet {
+        constructor() {
+            /** @type {string[]} */
+            this._regionArray = [];
         }
-        return svg;
-    };
+
+        /** boundary: SVG path data for one closed region
+            @param {string} boundary */
+        insert(boundary) {
+            this._regionArray.push(boundary);
+        }
+
+        /** Returns an SVG string */
+        toSVG() {
+            let svg = '';
+            for (let i = 0; i < this._regionArray.length; ++i) {
+                svg += '<path class="diagram-region" d="' + this._regionArray[i] + '"/>\n';
+            }
+            return svg;
+        }
+    }
 
     ////////////////////////////////////////////////////////////////////////////
 
+    /** @typedef {ReturnType<typeof makeGrid>} Grid */
+
+    /** @typedef {(x: number | Point, y?: number) => boolean | void} EndTest */
+
+
+    /** @param {Grid} grid
+        @param {PathSet} pathSet */
     function findPaths(grid, pathSet) {
         // Does the line from A to B contain at least one c?
+        /** @param {Point} A
+            @param {Point} B
+            @param {string} c */
         function lineContains(A, B, c) {
             const dx = sign(B.x - A.x);
             const dy = sign(B.y - A.y);
@@ -6866,9 +7262,9 @@ function diagramToSVG(diagramString, outputFormat) {
             for (let y = 0; y < grid.height; ++y) {
                 if (grid.isSolidVLineAt(x, y)) {
                     // This character begins a vertical line...now, find the end
-                    const A = Vec2(x, y);
+                    const A = new Vec2(x, y);
                     do  { grid.setUsed(x, y); ++y; } while (grid.isSolidVLineAt(x, y));
-                    const B = Vec2(x, y - 1);
+                    const B = new Vec2(x, y - 1);
                     
                     const up = grid(A);
                     const upup = grid(A.x, A.y - 1);
@@ -6912,7 +7308,7 @@ function diagramToSVG(diagramString, outputFormat) {
                      ! isSolidVLineOrJumpOrPoint(grid(x - 1, y - 1))) ||
                      ((grid(x - 1, y - 1) === '_') && (grid(x + 1, y) === '-') &&
                      ! isSolidVLineOrJumpOrPoint(grid(x + 1, y - 1))))) {
-                    pathSet.insert(new Path(Vec2(x, y - 0.5), Vec2(x, y)));
+                    pathSet.insert(new Path(new Vec2(x, y - 0.5), new Vec2(x, y)));
                 }
 
                 //    _.-  -._  
@@ -6921,21 +7317,21 @@ function diagramToSVG(diagramString, outputFormat) {
                            ! isSolidVLineOrJumpOrPoint(grid(x + 1, y + 1))) ||
                           ((grid(x - 1, y) === '-') && (grid(x + 1, y) === '_') &&
                            ! isSolidVLineOrJumpOrPoint(grid(x - 1, y + 1))))) {
-                    pathSet.insert(new Path(Vec2(x, y), Vec2(x, y + 0.5)));
+                    pathSet.insert(new Path(new Vec2(x, y), new Vec2(x, y + 0.5)));
                 }
 
                 // For drawing resistors: -.╱
                 else if ((grid(x, y) === '.') &&
                          (grid(x - 1, y) === '-') &&
                          (grid(x + 1, y) === '╱')) {
-                    pathSet.insert(new Path(Vec2(x, y), Vec2(x + 0.5, y + 0.5)));
+                    pathSet.insert(new Path(new Vec2(x, y), new Vec2(x + 0.5, y + 0.5)));
                 }
                 
                 // For drawing resistors: ╱'-
                 else if ((grid(x, y) === "'") &&
                          (grid(x + 1, y) === '-') &&
                          (grid(x - 1, y) === '╱')) {
-                    pathSet.insert(new Path(Vec2(x, y), Vec2(x - 0.5, y - 0.5)));
+                    pathSet.insert(new Path(new Vec2(x, y), new Vec2(x - 0.5, y - 0.5)));
                 }
 
             } // y
@@ -6946,9 +7342,9 @@ function diagramToSVG(diagramString, outputFormat) {
             for (let x = 0; x < grid.width; ++x) {
                 if (grid.isSolidHLineAt(x, y)) {
                     // Begins a line...find the end
-                    const A = Vec2(x, y);
+                    const A = new Vec2(x, y);
                     do { grid.setUsed(x, y); ++x; } while (grid.isSolidHLineAt(x, y));
-                    const B = Vec2(x - 1, y);
+                    const B = new Vec2(x - 1, y);
 
                     // Detect adjacent box-drawing characters and lengthen the edge
                     if (grid(B.x + 1, B.y) === '┫') { B.x += 0.5; }
@@ -6982,9 +7378,9 @@ function diagramToSVG(diagramString, outputFormat) {
             for (let x = i, y = 0; y < grid.height; ++y, ++x) {
                 if (grid.isSolidBLineAt(x, y)) {
                     // Begins a line...find the end
-                    const A = Vec2(x, y);
+                    const A = new Vec2(x, y);
                     do { ++x; ++y; } while (grid.isSolidBLineAt(x, y));
-                    const B = Vec2(x - 1, y - 1);
+                    const B = new Vec2(x - 1, y - 1);
 
                     // Ensure that the entire line wasn't just vertices
                     if (lineContains(A, B, '\\')) {
@@ -7012,7 +7408,6 @@ function diagramToSVG(diagramString, outputFormat) {
                             A.x -= 0.25; A.y -= 0.25;
                         }
                         
-                        const bottom = grid(B);
                         const dnrt = grid(B.x + 1, B.y + 1);
                         if ((grid(B.x, B.y + 1) === '/') || (grid(B.x + 1, B.y) === '_') || 
                             (grid(B.x - 1, B.y) === '_') || 
@@ -7047,9 +7442,9 @@ function diagramToSVG(diagramString, outputFormat) {
             for (let x = i, y = grid.height - 1; y >= 0; --y, ++x) {
                 if (grid.isSolidDLineAt(x, y)) {
                     // Begins a line...find the end
-                    const A = Vec2(x, y);
+                    const A = new Vec2(x, y);
                     do { ++x; --y; } while (grid.isSolidDLineAt(x, y));
-                    const B = Vec2(x - 1, y + 1);
+                    const B = new Vec2(x - 1, y + 1);
 
                     if (lineContains(A, B, '/')) {
                         // This is definitely a line. Commit the characters on it
@@ -7059,7 +7454,6 @@ function diagramToSVG(diagramString, outputFormat) {
 
                         const up = grid(B.x, B.y - 1);
                         const uprt = grid(B.x + 1, B.y - 1);
-                        const bottom = grid(B);
                         if ((up === '\\') || (up === '_') || (uprt === '_') || 
                             (! isVertex(grid(B)) &&
                              (isSolidHLine(uprt) || isSolidVLine(uprt)))) {
@@ -7082,7 +7476,6 @@ function diagramToSVG(diagramString, outputFormat) {
                         }
                         
                         const dnlt = grid(A.x - 1, A.y + 1);
-                        const top = grid(A);
                         if ((grid(A.x, A.y + 1) === '\\') || (grid(A.x - 1, A.y) === '_') || (grid(A.x + 1, A.y) === '_') ||
                             (! isVertex(grid(A)) &&
                              (isSolidHLine(dnlt) || isSolidVLine(dnlt)))) {
@@ -7126,16 +7519,16 @@ function diagramToSVG(diagramString, outputFormat) {
                     //   |
                     if (isSolidHLine(grid(x - 1, y)) && isSolidVLine(grid(x + 1, y + 1))) {
                         grid.setUsed(x - 1, y); grid.setUsed(x, y); grid.setUsed(x + 1, y + 1);
-                        pathSet.insert(new Path(Vec2(x - 1, y), Vec2(x + 1, y + 1), 
-                                                Vec2(x + 1.1, y), Vec2(x + 1, y + 1)));
+                        pathSet.insert(new Path(new Vec2(x - 1, y), new Vec2(x + 1, y + 1), 
+                                                new Vec2(x + 1.1, y), new Vec2(x + 1, y + 1)));
                     }
 
                     //  .-
                     // |
                     if (isSolidHLine(grid(x + 1, y)) && isSolidVLine(grid(x - 1, y + 1))) {
                         grid.setUsed(x - 1, y + 1); grid.setUsed(x, y); grid.setUsed(x + 1, y);
-                        pathSet.insert(new Path(Vec2(x + 1, y), Vec2(x - 1, y + 1), 
-                                                Vec2(x - 1.1, y), Vec2(x - 1, y + 1)));
+                        pathSet.insert(new Path(new Vec2(x + 1, y), new Vec2(x - 1, y + 1), 
+                                                new Vec2(x - 1.1, y), new Vec2(x - 1, y + 1)));
                     }
                 }
                 
@@ -7145,14 +7538,14 @@ function diagramToSVG(diagramString, outputFormat) {
                 //   '  .   '  '
                 if (((c === ')') || isPoint(c)) && (grid(x - 1, y - 1) === '.') && (grid(x - 1, y + 1) === "\'")) {
                     grid.setUsed(x, y); grid.setUsed(x - 1, y - 1); grid.setUsed(x - 1, y + 1);
-                    pathSet.insert(new Path(Vec2(x - 2, y - 1), Vec2(x - 2, y + 1), 
-                                            Vec2(x + 0.6, y - 1), Vec2(x + 0.6, y + 1)));
+                    pathSet.insert(new Path(new Vec2(x - 2, y - 1), new Vec2(x - 2, y + 1), 
+                                            new Vec2(x + 0.6, y - 1), new Vec2(x + 0.6, y + 1)));
                 }
 
                 if (((c === '(') || isPoint(c)) && (grid(x + 1, y - 1) === '.') && (grid(x + 1, y + 1) === "\'")) {
                     grid.setUsed(x, y); grid.setUsed(x + 1, y - 1); grid.setUsed(x + 1, y + 1);
-                    pathSet.insert(new Path(Vec2(x + 2, y - 1), Vec2(x + 2, y + 1), 
-                                            Vec2(x - 0.6, y - 1), Vec2(x - 0.6, y + 1)));
+                    pathSet.insert(new Path(new Vec2(x + 2, y - 1), new Vec2(x + 2, y + 1), 
+                                            new Vec2(x - 0.6, y - 1), new Vec2(x - 0.6, y + 1)));
                 }
 
                 if (isBottomVertex(c)) {
@@ -7160,16 +7553,16 @@ function diagramToSVG(diagramString, outputFormat) {
                     // -' 
                     if (isSolidHLine(grid(x - 1, y)) && isSolidVLine(grid(x + 1, y - 1))) {
                         grid.setUsed(x - 1, y); grid.setUsed(x, y); grid.setUsed(x + 1, y - 1);
-                        pathSet.insert(new Path(Vec2(x - 1, y), Vec2(x + 1, y - 1), 
-                                                Vec2(x + 1.1, y), Vec2(x + 1, y - 1)));
+                        pathSet.insert(new Path(new Vec2(x - 1, y), new Vec2(x + 1, y - 1), 
+                                                new Vec2(x + 1.1, y), new Vec2(x + 1, y - 1)));
                     }
 
                     // | 
                     //  '-
                     if (isSolidHLine(grid(x + 1, y)) && isSolidVLine(grid(x - 1, y - 1))) {
                         grid.setUsed(x - 1, y - 1); grid.setUsed(x, y); grid.setUsed(x + 1, y);
-                        pathSet.insert(new Path(Vec2(x + 1, y), Vec2(x - 1, y - 1),
-                                                Vec2(x - 1.1, y), Vec2(x - 1, y - 1)));
+                        pathSet.insert(new Path(new Vec2(x + 1, y), new Vec2(x - 1, y - 1),
+                                                new Vec2(x - 1.1, y), new Vec2(x - 1, y - 1)));
                     }
                 }
                
@@ -7194,7 +7587,7 @@ function diagramToSVG(diagramString, outputFormat) {
                     (! isASCIILetter(lt) || (grid(x + 2, y) === '_'))) {
 
                     let ltlt = grid(x - 2, y);
-                    const A = Vec2(x - 0.5, y + 0.5);
+                    const A = new Vec2(x - 0.5, y + 0.5);
 
                     if ((lt === '|') || (grid(x - 1, y + 1) === '|') ||
                         (lt === '.') || (grid(x - 1, y + 1) === "'")) {
@@ -7222,7 +7615,7 @@ function diagramToSVG(diagramString, outputFormat) {
 
                     do { grid.setUsed(x, y); ++x; } while (grid(x, y) === '_');
 
-                    const B = Vec2(x - 0.5, y + 0.5);
+                    const B = new Vec2(x - 0.5, y + 0.5);
                     const c = grid(x, y);
                     const rt = grid(x + 1, y);
                     const dn = grid(x, y + 1);
@@ -7254,12 +7647,19 @@ function diagramToSVG(diagramString, outputFormat) {
     } // findPaths
 
 
+    /** @param {Grid} grid
+        @param {PathSet} pathSet
+        @param {DecorationSet} decorationSet */
     function findDecorations(grid, pathSet, decorationSet) {
+        /** @param {string} c */
         function isEmptyOrVertex(c) { return (c === ' ') || /[^a-zA-Z0-9]|[ov]/.test(c); }
-        function isLetter(c) { const x = c.toUpperCase().charCodeAt(0); return (x > 64) && (x < 91); }
                     
         /** Is the point in the center of these values on a line? Allow points that are vertically
             adjacent but not horizontally--they wouldn't fit anyway, and might be text. */
+        /** @param {string} up
+            @param {string} dn
+            @param {string} lt
+            @param {string} rt */
         function onLine(up, dn, lt, rt) {
             return ((isEmptyOrVertex(dn) || isPoint(dn)) &&
                     (isEmptyOrVertex(up) || isPoint(up)) &&
@@ -7286,8 +7686,6 @@ function diagramToSVG(diagramString, outputFormat) {
                     const dn = grid(x, y + 1);
                     const lt = grid(x - 1, y);
                     const rt = grid(x + 1, y);
-                    const llt = grid(x - 2, y);
-                    const rrt = grid(x + 2, y);
 
                     if (pathSet.rightEndsAt(x - 1, y) ||   // Must be at the end of a line...
                         pathSet.leftEndsAt(x + 1, y) ||    // or completely isolated NSEW
@@ -7401,20 +7799,22 @@ function diagramToSVG(diagramString, outputFormat) {
     } // findArrowHeads
 
     // Cases where we want to redraw at graphical unicode character
-    // to adjust its weight or shape for a conventional application
+    // to adjust its weight or outline for a conventional application
     // in constructing a diagram.
+    /** @param {Grid} grid
+        @param {PathSet} pathSet */
     function findReplacementCharacters(grid, pathSet) {
         for (let x = 0; x < grid.width; ++x) {
             for (let y = 0; y < grid.height; ++y) {
-                if (grid.isUsed(x, y)) continue;
+                if (grid.isUsed(x, y)) { continue; }
                 const c = grid(x, y);
                 switch (c) {
                 case '╱':
-                    pathSet.insert(new Path(Vec2(x - 0.5, y + 0.5), Vec2(x + 0.5, y - 0.5)));
+                    pathSet.insert(new Path(new Vec2(x - 0.5, y + 0.5), new Vec2(x + 0.5, y - 0.5)));
                     grid.setUsed(x, y);
                     break;
                 case '╲':
-                    pathSet.insert(new Path(Vec2(x - 0.5, y - 0.5), Vec2(x + 0.5, y + 0.5)));
+                    pathSet.insert(new Path(new Vec2(x - 0.5, y - 0.5), new Vec2(x + 0.5, y + 0.5)));
                     grid.setUsed(x, y);
                     break;
                 }
@@ -7430,6 +7830,9 @@ function diagramToSVG(diagramString, outputFormat) {
         by two boxes is one long path with the divider in its middle. Walking
         the half edges sorted by departure angle at each vertex gives the faces;
         the unbounded face of each component has negative area. */
+    /** @param {PathSet} pathSet
+        @param {DecorationSet} decorationSet
+        @param {RegionSet} regionSet */
     function findRegions(pathSet, decorationSet, regionSet) {
         // Path endpoints lie on quarter cells
         const VERTEX_SCALE = 4;
@@ -7444,22 +7847,30 @@ function diagramToSVG(diagramString, outputFormat) {
         // Enough samples to give a shallow corner arc or a half circle the correct area sign
         const AREA_SAMPLES_PER_CURVE = 8;
 
+        /** @param {number} v */
         function scaled(v)  { return Math.round(v * VERTEX_SCALE); }
+        /** @param {Point} P */
         function keyOf(P)   { return scaled(P.x) + ',' + scaled(P.y); }
+        /** @param {Point} P
+            @param {Point} Q */
         function samePoint(P, Q) { return (scaled(P.x) === scaled(Q.x)) && (scaled(P.y) === scaled(Q.y)); }
 
         /** Return the direction from an end of the path into it. Y is scaled by the
             aspect ratio because decoration angles are in rendered space. */
+        /** @param {Path} path
+            @param {number | boolean} atB */
         function departureFromEnd(path, atB) {
             const P = atB ? path.B : path.A;
             let toward = atB ? path.A : path.B;
             if (path.isCurved()) {
-                const control = atB ? path.D : path.C;
+                const curve = /** @type {CurvedPath} */ (path);
+                const control = atB ? curve.D : curve.C;
                 if ((control.x !== P.x) || (control.y !== P.y)) { toward = control; }
             }
-            return Vec2(toward.x - P.x, (toward.y - P.y) * ASPECT);
+            return new Vec2(toward.x - P.x, (toward.y - P.y) * ASPECT);
         }
 
+        /** @param {Path} path */
         function endsInArrowHead(path) {
             for (let i = 0; i < decorationSet._decorationArray.length; ++i) {
                 const decoration = decorationSet._decorationArray[i];
@@ -7484,8 +7895,17 @@ function diagramToSVG(diagramString, outputFormat) {
             return false;
         }
 
+        /** @typedef {{A: Point, B: Point, curve: CurvedPath | null, ax: number, ay: number,
+                       bx: number, by: number, x0: number, y0: number, x1: number, y1: number}} Edge */
+
+        /** @typedef {{edge: Edge, reversed: boolean, tail: Point, head: Point,
+                       tailKey: string, angle: number, bend: number}} HalfEdge */
+
         /** Compute the scaled endpoints and bounds once, because the split pass
-            compares every pair of edges. */
+            compares every pair of edges.
+            @param {Point} A
+            @param {Point} B
+            @param {CurvedPath | null} curve */
         function makeEdge(A, B, curve) {
             const ax = scaled(A.x), ay = scaled(A.y);
             const bx = scaled(B.x), by = scaled(B.y);
@@ -7500,14 +7920,19 @@ function diagramToSVG(diagramString, outputFormat) {
         for (let i = 0; i < pathSet._pathArray.length; ++i) {
             const path = pathSet._pathArray[i];
             if (samePoint(path.A, path.B) || endsInArrowHead(path)) { continue; }
-            edgeArray.push(makeEdge(path.A, path.B, path.isCurved() ? path : null));
+            edgeArray.push(makeEdge(path.A, path.B, path.isCurved() ? /** @type {CurvedPath} */ (path) : null));
         }
 
+        /** @param {Edge} edge
+            @param {Edge} other */
         function boundsOverlap(edge, other) {
             return (edge.x0 <= other.x1) && (other.x0 <= edge.x1) &&
                    (edge.y0 <= other.y1) && (other.y0 <= edge.y1);
         }
 
+        /** @param {Edge} edge
+            @param {number} px
+            @param {number} py */
         function isInteriorPoint(edge, px, py) {
             if (((px === edge.ax) && (py === edge.ay)) ||
                 ((px === edge.bx) && (py === edge.by))) { return false; }
@@ -7516,6 +7941,11 @@ function diagramToSVG(diagramString, outputFormat) {
             return (edge.x0 <= px) && (px <= edge.x1) && (edge.y0 <= py) && (py <= edge.y1);
         }
 
+        /** @param {Edge} edge
+            @param {number} px
+            @param {number} py
+            @param {Point[]} cutArray
+            @param {Record<string, boolean>} cutTable */
         function considerCut(edge, px, py, cutArray, cutTable) {
             if (! isInteriorPoint(edge, px, py)) { return; }
             const k = px + ',' + py;
@@ -7526,6 +7956,10 @@ function diagramToSVG(diagramString, outputFormat) {
 
         /** Lines run only at multiples of 45 degrees, so a crossing lands on
             the lattice and the rounding is exact. */
+        /** @param {Edge} edge
+            @param {Edge} other
+            @param {Point[]} cutArray
+            @param {Record<string, boolean>} cutTable */
         function considerCrossing(edge, other, cutArray, cutTable) {
             const rx = edge.bx - edge.ax,   ry = edge.by - edge.ay;
             const sx = other.bx - other.ax, sy = other.by - other.ay;
@@ -7544,6 +7978,7 @@ function diagramToSVG(diagramString, outputFormat) {
             const edge = edgeArray[i];
             if (edge.curve) { cutEdgeArray.push(edge); continue; }
 
+            /** @type {Point[]} */
             const cutArray = [];
             const cutTable = {};
             for (let j = 0; j < edgeArray.length; ++j) {
@@ -7564,7 +7999,7 @@ function diagramToSVG(diagramString, outputFormat) {
             // Unscaled endpoints keep the path finder's exact geometry
             let previous = edge.A;
             for (let c = 0; c < cutArray.length; ++c) {
-                const at = Vec2(cutArray[c].x / VERTEX_SCALE, cutArray[c].y / VERTEX_SCALE);
+                const at = new Vec2(cutArray[c].x / VERTEX_SCALE, cutArray[c].y / VERTEX_SCALE);
                 cutEdgeArray.push(makeEdge(previous, at, null));
                 previous = at;
             }
@@ -7573,6 +8008,8 @@ function diagramToSVG(diagramString, outputFormat) {
 
         /** Return the angle at which the edge leaves its tail. A curve uses its
             tangent, because two arcs of one circle share both ends and their chords tie. */
+        /** @param {Edge} edge
+            @param {number | boolean} reversed */
         function departureAngle(edge, reversed) {
             const tail = reversed ? edge.B : edge.A;
             let toward = reversed ? edge.A : edge.B;
@@ -7586,6 +8023,8 @@ function diagramToSVG(diagramString, outputFormat) {
         /** Return the signed curvature at the tail. A curve leaving tangent to another
             edge ties its angle, and the bend breaks the tie. Positive bends
             toward increasing angle. */
+        /** @param {Edge} edge
+            @param {number | boolean} reversed */
         function departureBend(edge, reversed) {
             if (! edge.curve) { return 0; }
             const tail = reversed ? edge.B : edge.A;
@@ -7598,7 +8037,9 @@ function diagramToSVG(diagramString, outputFormat) {
         }
 
         // Twins are adjacent, so h ^ 1 is the twin of h
+        /** @type {Record<string, {outgoingArray: number[]}>} */
         const vertexTable = {};
+        /** @type {HalfEdge[]} */
         const halfEdgeArray = [];
         for (let i = 0; i < cutEdgeArray.length; ++i) {
             for (let reversed = 0; reversed < 2; ++reversed) {
@@ -7616,6 +8057,7 @@ function diagramToSVG(diagramString, outputFormat) {
 
         /** Return the points along the half edge after its tail, so that each vertex
             appears once in a joined face list */
+        /** @param {HalfEdge} halfEdge */
         function samplesAlong(halfEdge) {
             if (! halfEdge.edge.curve) { return [halfEdge.head]; }
 
@@ -7629,17 +8071,19 @@ function diagramToSVG(diagramString, outputFormat) {
             for (let s = 1; s <= AREA_SAMPLES_PER_CURVE; ++s) {
                 const t = s / AREA_SAMPLES_PER_CURVE;
                 const u = 1 - t;
-                sampleArray.push(Vec2(
+                sampleArray.push(new Vec2(
                     (u * u * u * P0.x) + (3 * u * u * t * P1.x) + (3 * u * t * t * P2.x) + (t * t * t * P3.x),
                     (u * u * u * P0.y) + (3 * u * u * t * P1.y) + (3 * u * t * t * P2.y) + (t * t * t * P3.y)));
             }
             return sampleArray;
         }
 
+        /** @type {number[]} */
         const slotArray = [];
         for (const key in vertexTable) {
             const outgoingArray = vertexTable[key].outgoingArray;
-            outgoingArray.sort(function (a, b) {
+            outgoingArray.sort(/** @param {number} a
+                                   @param {number} b */ function (a, b) {
                 const A = halfEdgeArray[a], B = halfEdgeArray[b];
                 return (Math.abs(A.angle - B.angle) > EPSILON) ? (A.angle - B.angle) : (A.bend - B.bend);
             });
@@ -7648,6 +8092,7 @@ function diagramToSVG(diagramString, outputFormat) {
 
         /** Return the next half edge of the face: the twin's neighbour one step back
             in angle order */
+        /** @param {number} index */
         function nextHalfEdge(index) {
             const twin = index ^ 1;
             const outgoing = vertexTable[halfEdgeArray[twin].tailKey].outgoingArray;
@@ -7702,22 +8147,26 @@ function diagramToSVG(diagramString, outputFormat) {
         decorations and set the neighbor tests. Run before makeGrid, which freezes
         the grid. Indices are code points, as in makeGrid, so that a character
         outside the basic multilingual plane keeps its run in its column. */
-    function findTextRuns(diagramString, textRunSet) {
+    /** @param {string} diagramText
+        @param {TextRunSet} textRunSet */
+    function findTextRuns(diagramText, textRunSet) {
         // Detect in the source and blank in the copy, so that a run's neighbors are
         // always source characters
-        const sourceArray = strToArray(diagramString);
+        const sourceArray = strToArray(diagramText);
         const outputArray = sourceArray.slice();
 
         // Lines have been equalized, so a row is a fixed stride
         const width = sourceArray.indexOf('\n');
 
         // An empty diagram has no row to scan
-        if (width < 0) { return diagramString; }
+        if (width < 0) { return diagramText; }
 
         const stride = width + 1;
         const height = sourceArray.length / stride;
 
         /** Return a blank outside the row, so that a run at a line end stays in its row */
+        /** @param {number} x
+            @param {number} y */
         function characterAt(x, y) {
             return ((x >= 0) && (x < width)) ? sourceArray[y * stride + x] : ' ';
         }
@@ -7725,6 +8174,8 @@ function diagramToSVG(diagramString, outputFormat) {
         /** A group of glyph letters with a non-letter on both sides is a diagram glyph: a
             lone 'v' is an arrow head and 'o o o o' a row of dots. The 'ov' in
             "over" is part of a word. */
+        /** @param {number} x
+            @param {number} y */
         function isShapeGlyphAt(x, y) {
             if (! isGlyphLetter(characterAt(x, y))) { return false; }
 
@@ -7783,7 +8234,7 @@ function diagramToSVG(diagramString, outputFormat) {
                         alignment = 'right';
                     }
 
-                    textRunSet.insert(Vec2(begin, y), Vec2(end, y), text, alignment);
+                    textRunSet.insert(new Vec2(begin, y), new Vec2(end, y), text, alignment);
                 }
 
                 // The loop increment steps onto the first cell after the run
@@ -7796,6 +8247,10 @@ function diagramToSVG(diagramString, outputFormat) {
 
     /** Render the diagram as text with the parser and diagram processor of the SVG
         output, in the processor's grid coordinates. */
+    /** @param {Grid} grid
+        @param {PathSet} pathSet
+        @param {DecorationSet} decorationSet
+        @param {TextRunSet} textRunSet */
     function renderDiagramAsText(grid, pathSet, decorationSet, textRunSet) {
         const UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8;
         // Diagonal arm bits, separate from the mask bits
@@ -7827,8 +8282,18 @@ function diagramToSVG(diagramString, outputFormat) {
         ROUND_GLYPH[UP | LEFT] = '╯';
         ROUND_GLYPH[UP | RIGHT] = '╰';
 
-        const maskArray = [], roundArray = [], dashArray = [], diagArray = [],
-            underscoreArray = [], outArray = [];
+        /** @type {number[][]} */
+        const maskArray = [];
+        /** @type {boolean[][]} */
+        const roundArray = [];
+        /** @type {boolean[][]} */
+        const dashArray = [];
+        /** @type {number[][]} */
+        const diagArray = [];
+        /** @type {boolean[][]} */
+        const underscoreArray = [];
+        /** @type {string[][]} */
+        const outArray = [];
         let x, y, i;
         for (y = 0; y < grid.height; ++y) {
             maskArray.push([]); roundArray.push([]); dashArray.push([]);
@@ -7839,12 +8304,18 @@ function diagramToSVG(diagramString, outputFormat) {
             }
         }
 
+        /** @param {number} cx
+            @param {number} cy
+            @param {number} bits
+            @param {boolean} [dashed] */
         function addMask(cx, cy, bits, dashed) {
             if ((cx < 0) || (cy < 0) || (cx >= grid.width) || (cy >= grid.height)) { return; }
             maskArray[cy][cx] |= bits;
             if (dashed) { dashArray[cy][cx] = true; }
         }
 
+        /** @param {number} cx
+            @param {number} cy */
         function setRound(cx, cy) {
             if ((cx >= 0) && (cy >= 0) && (cx < grid.width) && (cy < grid.height)) {
                 roundArray[cy][cx] = true;
@@ -7853,6 +8324,7 @@ function diagramToSVG(diagramString, outputFormat) {
 
         // Arrow and point stubs shorten a line by half a cell. Clip the covered
         // range and keep the connectivity bit toward the stub.
+        /** @param {Path} path */
         function addStraight(path) {
             let lo, hi, c, fixed;
             if (path.isVertical()) {
@@ -7886,6 +8358,8 @@ function diagramToSVG(diagramString, outputFormat) {
 
         // Two diagonals meeting at a point leave a corner pair of arms, which
         // tells a diamond vertex from a full crossing
+        /** @param {Path} path
+            @param {boolean} [isBack] */
         function addDiagonal(path, isBack) {
             const start = (path.A.x <= path.B.x) ? path.A : path.B;
             const end = (path.A.x <= path.B.x) ? path.B : path.A;
@@ -7908,23 +8382,34 @@ function diagramToSVG(diagramString, outputFormat) {
             }
         }
 
+        /** @param {number} cornerX
+            @param {number} cornerY
+            @param {Point} endpoint
+            @param {boolean} [dashed] */
         function connectTo(cornerX, cornerY, endpoint, dashed) {
             const dx = endpoint.x - cornerX;
             const dy = endpoint.y - cornerY;
             const horizontal = abs(dx) >= abs(dy);
-            const bit = horizontal ? ((dx > 0) ? RIGHT : LEFT) : ((dy > 0) ? DOWN : UP);
-            addMask(cornerX, cornerY, bit, dashed);
+            // Each cell links away from the corner and back toward it
+            let away, toward;
+            if (horizontal) {
+                away   = (dx > 0) ? RIGHT : LEFT;
+                toward = (dx > 0) ? LEFT : RIGHT;
+            } else {
+                away   = (dy > 0) ? DOWN : UP;
+                toward = (dy > 0) ? UP : DOWN;
+            }
+            addMask(cornerX, cornerY, away, dashed);
             const n = Math.floor((horizontal ? abs(dx) : abs(dy)) + 0.25);
             const sx = horizontal ? sign(dx) : 0;
             const sy = horizontal ? 0 : sign(dy);
-            const toward = horizontal ? ((sx > 0) ? LEFT : RIGHT) : ((sy > 0) ? UP : DOWN);
-            const away = horizontal ? ((sx > 0) ? RIGHT : LEFT) : ((sy > 0) ? DOWN : UP);
             for (let s = 1; s <= n; ++s) {
                 addMask(cornerX + sx * s, cornerY + sy * s,
                         toward | ((s < n) ? away : 0), dashed);
             }
         }
 
+        /** @param {CurvedPath} path */
         function addCurve(path) {
             if ((path.D.x === path.B.x) && (path.D.y === path.B.y)) {
                 // An L corner: A is the horizontal arm and B the vertical arm,
@@ -7954,7 +8439,7 @@ function diagramToSVG(diagramString, outputFormat) {
 
         for (i = 0; i < pathSet._pathArray.length; ++i) {
             const path = pathSet._pathArray[i];
-            if (path.isCurved()) { addCurve(path); }
+            if (path.isCurved()) { addCurve(/** @type {CurvedPath} */ (path)); }
             else if (path.isVertical() || path.isHorizontal()) { addStraight(path); }
             else if (path.isDiagonal()) { addDiagonal(path, false); }     // ╱
             else if (path.isBackDiagonal()) { addDiagonal(path, true); }   // ╲
@@ -7963,12 +8448,17 @@ function diagramToSVG(diagramString, outputFormat) {
         // Resolve decorations first. An arrow head clears the line bit that faces
         // it in the cell beyond the head, so that cell's glyph omits the segment
         // toward the arrow.
+        /** @type {Record<string, string>} */
         const POINT_GLYPH = { '*': '●', 'o': '○',
                             '◌': '◌', '○': '○',
                             '◍': '◍', '●': '●' };
         const ARROW_GLYPH = '▶▼◀▲';
+        // Round the arrow axis back toward the glyph cell and the other axis to nearest
+        const ARROW_ROUND_X = [Math.ceil, Math.round, Math.floor, Math.round];
+        const ARROW_ROUND_Y = [Math.round, Math.floor, Math.round, Math.ceil];
         const ARROW_STEP_TABLE = [{x: 1, y: 0, bit: LEFT}, {x: 0, y: 1, bit: UP},
                                 {x: -1, y: 0, bit: RIGHT}, {x: 0, y: -1, bit: DOWN}];
+        /** @type {(string|null)[][]} */
         const decoArray = [];
         for (y = 0; y < grid.height; ++y) {
             decoArray.push([]);
@@ -7989,10 +8479,8 @@ function diagramToSVG(diagramString, outputFormat) {
                 // v-arrow onto the box edge below
                 const quarter = ((Math.round(decoration.angle / 90) % 4) + 4) % 4;
                 const ax = decoration.C.x, ay = decoration.C.y;
-                const cx2 = (quarter === 0) ? Math.ceil(ax)
-                        : (quarter === 2) ? Math.floor(ax) : Math.round(ax);
-                const cy2 = (quarter === 1) ? Math.floor(ay)
-                        : (quarter === 3) ? Math.ceil(ay) : Math.round(ay);
+                const cx2 = ARROW_ROUND_X[quarter](ax);
+                const cy2 = ARROW_ROUND_Y[quarter](ay);
                 if ((cx2 < 0) || (cy2 < 0) || (cx2 >= grid.width) || (cy2 >= grid.height)) { continue; }
                 decoArray[cy2][cx2] = ARROW_GLYPH[quarter];
                 const step = ARROW_STEP_TABLE[quarter];
@@ -8009,8 +8497,9 @@ function diagramToSVG(diagramString, outputFormat) {
                 // A lone stub bit is a path end; draw the full bar of the source '-' or '|'
                 if ((mask === UP) || (mask === DOWN)) { mask = UP | DOWN; }
                 if ((mask === LEFT) || (mask === RIGHT)) { mask = LEFT | RIGHT; }
-                if (decoArray[y][x]) {
-                    outArray[y][x] = decoArray[y][x];
+                const deco = decoArray[y][x];
+                if (deco) {
+                    outArray[y][x] = deco;
                 } else if (mask) {
                     let glyph = (roundArray[y][x] && ROUND_GLYPH[mask]) || MASK_GLYPH[mask] || ' ';
                     if (dashArray[y][x]) {
@@ -8026,8 +8515,11 @@ function diagramToSVG(diagramString, outputFormat) {
                     } else {
                         const hasSlash = (arms & (DARM_LL | DARM_UR)) !== 0;
                         const hasBack = (arms & (DARM_UL | DARM_LR)) !== 0;
-                        outArray[y][x] = (hasSlash && hasBack) ? '╳'
-                            : (hasSlash ? '╱' : '╲');
+                        if (hasSlash && hasBack) {
+                            outArray[y][x] = '╳';
+                        } else {
+                            outArray[y][x] = hasSlash ? '╱' : '╲';
+                        }
                     }
                 } else if (underscoreArray[y][x]) {
                     outArray[y][x] = '_';
@@ -8064,8 +8556,6 @@ function diagramToSVG(diagramString, outputFormat) {
     // with another character to avoid processing it as a point 
     // decoration. This will be replaced in the final svg and is
     // faster than checking each neighborhood each time.
-    // Write the private-use character as an escape, because it is invisible
-    const HIDE_O = '\ue004';
     diagramString = diagramString.rp(/([a-zA-Z]{2})o/g, '$1' + HIDE_O);
     diagramString = diagramString.rp(/o([a-zA-Z]{2})/g, HIDE_O + '$1');
     // The escape in each character class is HIDE_O
@@ -8094,7 +8584,7 @@ function diagramToSVG(diagramString, outputFormat) {
     // A diagram is a centered block and never floats
     svg += ' style="margin:0 auto 0 auto;"';
 
-    svg += '><g transform="translate(' + Vec2(1, 1) + ')">\n';
+    svg += '><g transform="translate(' + new Vec2(1, 1) + ')">\n';
 
     if (DEBUG_SHOW_GRID) {
         svg += '<g style="opacity:0.1">\n';
@@ -8161,31 +8651,37 @@ function diagramToSVG(diagramString, outputFormat) {
 
 
 /** Public API: window.markdeep.diagramToText */
+/** @param {string} diagramString */
 function diagramToText(diagramString) {
     return diagramToSVG(diagramString, 'text');
 }
 
+/** @param {string} match */
 function blankLine(match) { return match.rp(/[^\n]/g, ' '); }
 
 /** blankCodeFences, blankCodeText, and blankVerbatimText find code fences with
     the renderer's fence grammar, because a different grammar would disagree
     about what is code. */
+/** @param {string} source */
 function blankCodeFences(source) {
     return source.rp(/(^|\n)([ \t]*)(~{3,}(?!~)|`{3,}(?!`))(?![ \t]*[~^!@#$%&*.,\/?:;|=+])[\s\S]*?\n\2\3[ \t]*(?=\n|$)/g, blankLine);
 }
 
 /** Keep lengths and newlines, so that a match in the result names the same span
     of source */
+/** @param {string} source */
 function blankCodeText(source) {
     return source.rp(/(^|\n)([ \t]*)(~{3,}(?!~)|`{3,}(?!`))(?![ \t]*[~^!@#$%&*.,\/?:;|=+])[\s\S]*?\n\2\3[ \t]*(?=\n|$)|`[^`\n]*`/g, blankLine);
 }
 
 /** For source whose code fences are already pre and code elements */
+/** @param {string} source */
 function blankRenderedCode(source) {
     return source.rp(/<pre\b[\s\S]*?<\/pre>|<code\b[\s\S]*?<\/code>|`[^`\n]*`/gi, blankLine);
 }
 
 /** Blank code fences, inline code, and script, style, and pre blocks */
+/** @param {string} source */
 function blankVerbatimText(source) {
     return source.rp(/(^|\n)([ \t]*)(~{3,}(?!~)|`{3,}(?!`))(?![ \t]*[~^!@#$%&*.,\/?:;|=+])[\s\S]*?\n\2\3[ \t]*(?=\n|$)|<(script|style|pre)\b[\s\S]*?<\/\4>|`[^`\n]*`/gi, blankLine);
 }
@@ -8202,12 +8698,15 @@ function blankVerbatimText(source) {
 //
 // processMarkdeepCallback: function to run when insert is complete
 // to evaluate markdeep 
+/** @param {Element[]} nodeArray
+    @param {string[]} sourceArray
+    @param {(nodeArray: Element[], sourceArray: string[]) => void} insertDoneCallback */
 function processInsertCommands(nodeArray, sourceArray, insertDoneCallback) {
-    const myURLParse = /([^?]+)(?:\?(?:[^#]*&)?id=(inc\d+)&p=([^&]+))?/.exec(location.href);
+    // An absolute URL has characters before its first '?', so the required [^?]+ group matches
+    const myURLParse = /** @type {RegExpMatchArray} */ (/([^?]+)(?:\?(?:[^#]*&)?id=(inc\d+)&p=([^&]+))?/.exec(location.href));
 
     const myBase = removeFilename(myURLParse[1]);
     const myID = myURLParse[2];
-    const parentBase = removeFilename(myURLParse[3] && decodeURIComponent(myURLParse[3]));
     const childFrameStyle = 'display:none';
     let includeCounter = 0;
     const IAmAChild = myID; // !== undefined
@@ -8225,11 +8724,12 @@ function processInsertCommands(nodeArray, sourceArray, insertDoneCallback) {
 
     
     // Helper function for use by children
-    function sendContentsToMyParent(sourceArray) {
+    function sendContentsToMyParent() {
         // Send my own inserts too, so that a grandchild reaches the top document
         let body = sourceArray.join('\n');
 
         // Fix relative URLs within the body
+        /** @type {string} */
         let baseref;
         if (document.baseURI !== undefined) {
             baseref = document.baseURI.rp(/\/[^/]+$/, '/');
@@ -8241,11 +8741,12 @@ function processInsertCommands(nodeArray, sourceArray, insertDoneCallback) {
             baseref = (base.length > 0) ? base[0].href : document.URL;
         }
 
+        /** @type {string} */
         let serverref;
         if (/^file:\/\//.test(baseref)) {
             serverref = 'file://';
         } else {
-            serverref = baseref.match(/[^:/]{3,6}:\/\/[^/]*\//)[0];
+            serverref = /** @type {RegExpMatchArray} */ (baseref.match(/[^:/]{3,6}:\/\/[^/]*\//))[0];
         }
 
         // Cases where URLs appear:
@@ -8260,33 +8761,31 @@ function processInsertCommands(nodeArray, sourceArray, insertDoneCallback) {
         //
         // A url is relative if it does not begin with '^[a-z]{3,6}://|^#'
 
+        /** @param {string} url */
         function makeAbsoluteURL(url) {
-            return (/^[a-z]{3,6}:\/\//.test(url)) ?
-                url :
-                (url[0] === '/') ?
-                // Make relative to server
-                serverref + url.ss(1) :
-                // Make relative to source document
-                baseref + url;
+            if (/^[a-z]{3,6}:\/\//.test(url)) { return url; }
+
+            // Make a rooted path relative to the server, and any other relative to the source document
+            return (url[0] === '/') ? serverref + url.ss(1) : baseref + url;
         }
 
         // Unquoted images and links
-        body = body.rp(/\]\([ \t]*([^#")][^ "\)]+)([ \t\)])/g, function (match, url, suffix) {
+        body = body.rp(/\]\([ \t]*([^#")][^ "\)]+)([ \t\)])/g, function (_match, url, suffix) {
             return '](' + makeAbsoluteURL(url) + suffix;
         });
         
         // Quoted images and links
-        body = body.rp(/\]\([ \t]*"([^#"][^"]+)"([ \t\)])/g, function (match, url, suffix) {
+        body = body.rp(/\]\([ \t]*"([^#"][^"]+)"([ \t\)])/g, function (_match, url, suffix) {
             return ']("' + makeAbsoluteURL(url) + '"' + suffix;
         });
 
         // Raw HTML
-        body = body.rp(/(src|href)=(["'])([^#>][^"'\n>]+)\2/g, function (match, type, quot, url) {
+        body = body.rp(/(src|href)=(["'])([^#>][^"'\n>]+)\2/g, function (_match, type, quot, url) {
             return type + '=' + quot + makeAbsoluteURL(url) + quot;
         });
 
         // Reference links
-        body = body.rp(/(\n\[[^\]>\n \t]:[ \t]*)([^# \t][^ \t]+)"/g, function (match, prefix, url) {
+        body = body.rp(/(\n\[[^\]>\n \t]:[ \t]*)([^# \t][^ \t]+)"/g, function (_match, prefix, url) {
             return prefix + makeAbsoluteURL(url);
         });
 
@@ -8300,20 +8799,18 @@ function processInsertCommands(nodeArray, sourceArray, insertDoneCallback) {
     }
 
     // Strip the filename from the url, if there is one (and it is a string)
+    /** @param {string} url */
     function removeFilename(url) {
         return url && url.ss(0, url.lastIndexOf('/') + 1);
     }
 
-    // IAmAChild: Truish if this document is a child
-    //
-    // sourceArray: the source of the nodes, with the inserted children spliced in
-    function documentReady(IAmAChild, nodeArray, sourceArray) {
+    function documentReady() {
         if (IAmAChild) {
             // I'm a child and not waiting for my own children, so trigger the send now. My parent will
             // do the processing.
             
             // console.log("Leaf node " + location.pathname + " sending to parent");
-            sendContentsToMyParent(sourceArray);
+            sendContentsToMyParent();
         } else {
             // No includes. Run markdeep processing after the rest of this file parses
             
@@ -8346,12 +8843,10 @@ function processInsertCommands(nodeArray, sourceArray, insertDoneCallback) {
          --numIncludeChildrenLeft;
          if (numIncludeChildrenLeft <= 0) {
              // This was the last child
-             documentReady(IAmAChild, nodeArray, sourceArray);
+             documentReady();
          }
      }
 
-     const isFirefox = navigator.userAgent.indexOf('Firefox') !== -1 && navigator.userAgent.indexOf('Seamonkey') === -1;
-    
      // Find all insert or embed statements in all nodes and replace them
      for (let i = 0; i < sourceArray.length; ++i) {
          const verbatimBlanked = blankVerbatimText(sourceArray[i]);
@@ -8381,16 +8876,15 @@ function processInsertCommands(nodeArray, sourceArray, insertDoneCallback) {
                      // directly. Replace the insert in this case.
                      if (location.protocol.startsWith('http')) {
                          const req = new XMLHttpRequest();
-                         (function (childID, style) {
-                             req.addEventListener("load", function () {
-                                 document.getElementById(childID).outerHTML =
-                                     // Escape the text once for the srcdoc document and once for the attribute
-                                     entag('iframe', '', 'class="textinsert" srcdoc="' + escapeHTMLEntities('<pre>' + escapeHTMLEntities(this.responseText) + '</pre>') + '"' + style);
-                             });
-                             req.overrideMimeType("text/plain; charset=x-user-defined");
-                             req.open("GET", src); 
-                             req.send();
-                         })(childID, style);
+                         req.addEventListener("load", function () {
+                             // The element with this ID is the embed that this callback returns below
+                             /** @type {Element} */ (document.getElementById(childID)).outerHTML =
+                                 // Escape the text once for the srcdoc document and once for the attribute
+                                 entag('iframe', '', 'class="textinsert" srcdoc="' + escapeHTMLEntities('<pre>' + escapeHTMLEntities(this.responseText) + '</pre>') + '"' + style);
+                         });
+                         req.overrideMimeType("text/plain; charset=x-user-defined");
+                         req.open("GET", src);
+                         req.send();
                      }
                  }
 
@@ -8430,7 +8924,7 @@ function processInsertCommands(nodeArray, sourceArray, insertDoneCallback) {
          document.body.appendChild(childFrameContainer);
      } else {
          // The source was not modified
-         documentReady(IAmAChild, nodeArray, sourceArray);
+         documentReady();
      }
 } // function processInsertCommands()
 
@@ -8469,7 +8963,10 @@ const HIGHLIGHT_STYLESHEET = entag('style', `@layer md.base{
 .hljs-subst{color:var(--syntax-text)}
 }`);
 
+/** @param {string} str */
 function isMarkdeepScriptName(str) { return str.search(/markdeep\S*?\.js$/i) !== -1; }
+
+/** @template T @param {ArrayLike<T>} list @returns {T[]} */
 function toArray(list) { return Array.prototype.slice.call(list); }
 
 /** Remove every element of class `fallback`, so that the styles that show the
@@ -8491,7 +8988,12 @@ function restoreRenderedScroll() {
         sessionStorage.setItem(key, String(scroller.scrollTop));
     });
 
-    const navigationType = /** @type {PerformanceNavigationTiming} */ (performance.getEntriesByType('navigation')[0]).type;
+    // Safari returns an empty list for some documents, such as an iframe srcdoc
+    const navigationEntry = /** @type {PerformanceNavigationTiming | undefined} */ (performance.getEntriesByType('navigation')[0]);
+    if (! navigationEntry) {
+        return false;
+    }
+    const navigationType = navigationEntry.type;
     const saved = sessionStorage.getItem(key);
     if (((navigationType !== 'reload') && (navigationType !== 'back_forward')) || (saved === null)) {
         return false;
@@ -8550,6 +9052,7 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
         document.getElementsByTagName("head")[0].appendChild(script);
     }
 
+    /** @param {string} html */
     const needsMathJax = function(html) {
         // Need MathJax if $$ ... $$, \( ... \), or \begin{
         return option('detectMath') &&
@@ -8560,8 +9063,10 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
     // PHASE 1: Helper functions for attributing source lines to DOM elements
     
     /** Check if a tag name represents a block-level element */
+    /** @param {string} tagName */
     function isBlockElement(tagName) {
         if (!tagName) { return false; }
+        /** @type {Record<string, boolean>} */
         const blockTags = {
             'P': true, 'DIV': true, 'H1': true, 'H2': true, 'H3': true, 
             'H4': true, 'H5': true, 'H6': true, 'PRE': true, 'BLOCKQUOTE': true,
@@ -8573,24 +9078,19 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
     }
     
     /** Walk DOM and convert protected line markers to data-src-line attributes */
+    /** @param {Element} rootElement */
     function attributeSourceLines(rootElement) {
         if (!rootElement) { return; }
         
-        let attributedCount = 0;
         const markerPattern = /⟨L:(\d+)⟩/g;
         
         // Walk all text nodes
-        const walker = document.createTreeWalker(
-            rootElement,
-            NodeFilter.SHOW_TEXT,
-            null,
-            false
-        );
+        const walker = document.createTreeWalker(rootElement, NodeFilter.SHOW_TEXT);
         
+        /** @type {Text[]} */
         const textNodesToClean = [];
-        let node;
-        
-        while (node = walker.nextNode()) {
+        for (let node = /** @type {Text|null} */ (walker.nextNode()); node !== null;
+             node = /** @type {Text|null} */ (walker.nextNode())) {
             const text = node.nodeValue;
             if (!text) { continue; }
             
@@ -8606,7 +9106,6 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
                 
                 if (blockElement && !blockElement.hasAttribute('data-src-line')) {
                     blockElement.setAttribute('data-src-line', lineNum);
-                    attributedCount++;
                 }
                 
                 // Mark this text node for cleaning
@@ -8620,7 +9119,7 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
         // Clean markers from text nodes
         for (let i = 0; i < textNodesToClean.length; i++) {
             const textNode = textNodesToClean[i];
-            textNode.nodeValue = textNode.nodeValue.replace(/⟨L:\d+⟩/g, '');
+            textNode.data = textNode.data.replace(/⟨L:\d+⟩/g, '');
         }
     }
     
@@ -8640,10 +9139,14 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
     //
     // ============================================================================
     
+    /** @param {string} originalSource */
     function initializeSourceView(originalSource) {
         let isSourceViewActive = false;
+        /** @type {HTMLElement | null} */
         let sourceViewContainer = null;
+        /** @type {number | null} */
         let clickedLineNumber = null;
+        /** @type {number | null} */
         let clickedY = null;
         
         // Create source view UI (hidden initially)
@@ -8661,8 +9164,8 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
             const returnButton = document.createElement('button');
             returnButton.textContent = 'Return to Rendered Document';
             returnButton.style.cssText = 'padding:8px 16px; background:var(--link-color); color:var(--page-color); border:none; border-radius:4px; cursor:pointer; font-family:var(--body-font); font-size:14px;';
-            returnButton.onmouseover = function() { this.style.background = 'var(--heading-color)'; };
-            returnButton.onmouseout = function() { this.style.background = 'var(--link-color)'; };
+            returnButton.onmouseover = function() { returnButton.style.background = 'var(--heading-color)'; };
+            returnButton.onmouseout = function() { returnButton.style.background = 'var(--link-color)'; };
             returnButton.onclick = function() { hideSourceView(); };
             
             toolbar.appendChild(returnButton);
@@ -8694,6 +9197,8 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
         }
         
         // Show source view and scroll to line
+        /** @param {number | null} lineNumber
+            @param {number | null} clickY */
         function showSourceView(lineNumber, clickY) {
             if (!sourceViewContainer) {
                 sourceViewContainer = createSourceViewUI();
@@ -8705,11 +9210,12 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
             // Scroll to the line
             if (lineNumber) {
                 const lineSpan = sourceViewContainer.querySelector('[data-line="' + lineNumber + '"]');
-                if (lineSpan) {
+                if (lineSpan instanceof HTMLElement) {
                     // Calculate scroll position to align line with click position
-                    const lineRect = lineSpan.getBoundingClientRect();
-                    const containerRect = sourceViewContainer.getBoundingClientRect();
-                    const toolbarHeight = sourceViewContainer.querySelector('div').offsetHeight;
+                    lineSpan.getBoundingClientRect();
+                    sourceViewContainer.getBoundingClientRect();
+                    const toolbar = sourceViewContainer.querySelector('div');
+                    const toolbarHeight = toolbar instanceof HTMLElement ? toolbar.offsetHeight : 0;
                     
                     // Scroll so the line appears at the same Y position as the click
                     const targetY = clickY || (window.innerHeight / 2);
@@ -8739,8 +9245,8 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
         
         const menuItem = document.createElement('div');
         menuItem.style.cssText = 'padding:0px 20px; cursor:pointer;';
-        menuItem.onmouseover = function() { this.style.background = '#1659d1'; };
-        menuItem.onmouseout = function() { this.style.background = 'transparent'; };
+        menuItem.onmouseover = function() { menuItem.style.background = '#1659d1'; };
+        menuItem.onmouseout = function() { menuItem.style.background = 'transparent'; };
         menuItem.onclick = function() {
             contextMenu.style.display = 'none';
             showSourceView(clickedLineNumber, clickedY);
@@ -8771,9 +9277,10 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
             }
             
             // Skip if right-clicking on a header element - let the header context menu handle it
-            let target = e.target;
+            const origin = e.target instanceof Element ? e.target : null;
+            let target = origin;
             while (target && target !== document.body) {
-                if (target.tagName && target.tagName.match(/^H\d$/)) {
+                if (target.tagName.match(/^H\d$/)) {
                     // This is a header, let the header context menu handle it
                     return;
                 }
@@ -8781,11 +9288,12 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
             }
             
             // Find the nearest element with data-src-line
-            target = e.target;
+            target = origin;
             let lineNumber = null;
             while (target && target !== document.body) {
-                if (target.hasAttribute && target.hasAttribute('data-src-line')) {
-                    lineNumber = parseInt(target.getAttribute('data-src-line'));
+                const sourceLine = target.getAttribute('data-src-line');
+                if (sourceLine !== null) {
+                    lineNumber = parseInt(sourceLine);
                     break;
                 }
                 target = target.parentElement;
@@ -8826,6 +9334,7 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
         });
     }
 
+    /** @param {string} mode */
     const formatDocument = function (mode) {
         // Detect the noformat argument to the URL
         const noformat = (window.location.href.search(/\?.*noformat.*/i) !== -1);
@@ -8868,16 +9377,17 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
             });
 
             // Process insert commands and then trigger markdeep processing
-            processInsertCommands(markdeepNodeArray, sourceArray, function (nodeArray, sourceArray) {
+            processInsertCommands(markdeepNodeArray, sourceArray, function (_nodeArray, insertedSourceArray) {
                 // Process all nodes, replacing them as we progress
                 let anyNeedsMathJax = false;
                 for (let i = 0; i < markdeepNodeArray.length; ++i) {
                     const oldNode = markdeepNodeArray[i];
                     const newNode = document.createElement('div');
-                    const html = markdeepToHTML(sourceArray[i], 'element');
+                    const html = markdeepToHTML(insertedSourceArray[i], 'element');
                     anyNeedsMathJax = anyNeedsMathJax || needsMathJax(html);
                     newNode.innerHTML = html;
-                    oldNode.parentNode.replaceChild(newNode, oldNode);
+                    // A node from a document query has a parent
+                    /** @type {Node} */ (oldNode.parentNode).replaceChild(newNode, oldNode);
                 }
 
                 if (anyNeedsMathJax) { loadMathJax(); }
@@ -8907,7 +9417,8 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
             // *execution*.) We allow other scripts to pass through.
             toArray(document.getElementsByTagName('script')).forEach(function(node) {
                 if (isMarkdeepScriptName(node.src)) {
-                    node.parentNode.removeChild(node);
+                    // A script from a document query has a parent
+                    /** @type {Node} */ (node.parentNode).removeChild(node);
                 }
             });
             
@@ -8915,7 +9426,7 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
             const scrollThreshold = parseInt(option('scrollThreshold'));
             document.addEventListener('scroll', function () {
                 const b = document.body, c = b.classList, s = 'scrolled';
-                if (b.scrollTop > scrollThreshold) c.add(s); else c.remove(s);
+                if (b.scrollTop > scrollThreshold) { c.add(s); } else { c.remove(s); }
             });
             
             // The browser would apply its saved position to the raw source, so
@@ -8934,7 +9445,7 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
             // The source begins after <plaintext>, so put the preamble back in front,
             // so that the whole file can be copied as one. Remove the carrier style,
             // which Markdeep adds at load time.
-            const preamble = document.head.cloneNode(true);
+            const preamble = /** @type {HTMLHeadElement} */ (document.head.cloneNode(true));
             const carrierStyle = preamble.querySelector('#markdeepCarrierStyle');
 
             if (carrierStyle) { carrierStyle.remove(); }
@@ -8947,7 +9458,8 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
 
         // In the common case of no INSERT commands, source is the original source
         // passed to avoid reparsing.
-        const markdeepProcessor = function (source) {
+        /** @param {string | undefined} insertedSource */
+        const markdeepProcessor = function (insertedSource) {
             // Let the theme modify the document before conversion
             if (window.markdeepOptions && window.markdeepOptions.preRenderCallback) {
                 window.markdeepOptions.preRenderCallback();
@@ -8955,8 +9467,8 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
 
             // Recompute the source text from the current version of the document
             // if it was unmodified
-            source = source || documentSource();
-            let markdeepHTML = markdeepToHTML(source, 'document');
+            const documentText = insertedSource || documentSource();
+            let markdeepHTML = markdeepToHTML(documentText, 'document');
 
             // console.log(markdeepHTML); // Final processed source 
 
@@ -8964,18 +9476,26 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
             // Add the section header event handlers
 
             if (option('contextMenu')) {
+                /** @param {MouseEvent} event */
                 const onContextMenu = function (event) {
                     let menu = null;
                     try {
+                        // The menu applies only to HTML elements. Right-clicking an SVG
+                        // element in a diagram reaches here with a target that the tag
+                        // test below already rejected.
+                        const target = event.target instanceof HTMLElement ? event.target : null;
+                        if (! target) { return; }
+
                         // Test for whether the click was on a header or definition term
-                        const match = event.target.tagName.match(/^H(\d)$/);
-                        const isDT = event.target.tagName === 'DT';
+                        const match = target.tagName.match(/^H(\d)$/);
+                        const isDT = target.tagName === 'DT';
                         if (!match && !isDT) { return; }
 
                         // The event target is a header or DT...ensure that it is a Markdeep element
                         // (we could be in HTML or Doxygen mode and have non-.md content in the
                         // same document)
-                        let node = event.target;
+                        /** @type {HTMLElement | null} */
+                        let node = target;
                         while (node) {
                             if (node.classList.contains('md')) { break } else { node = node.parentElement; }
                         }
@@ -8994,26 +9514,26 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
                             // Definition term
                             sectionType = 'Definition';
                             // The anchor is the first child of the DT
-                            anchorNode = event.target.firstElementChild;
+                            anchorNode = target.firstElementChild;
                             if (!anchorNode || anchorNode.tagName !== 'A') { return; }
                             
-                            sectionName = event.target.innerText.trim();
+                            sectionName = target.innerText.trim();
                             sectionLabel = sectionName.toLowerCase();
-                            anchor = anchorNode.name;
+                            anchor = /** @type {HTMLAnchorElement} */ (anchorNode).name;
                         } else {
                             // Header
-                            let level = parseInt(match[1]) || 1;
+                            const level = parseInt(/** @type {RegExpMatchArray} */ (match)[1]) || 1;
                             
                             // The h1 is the document title
                             if (level === 1) { return; }
 
                             sectionType = ['Section', 'Subsection'][Math.min(level - 2, 1)];
-                            anchorNode = event.target.firstElementChild;
+                            anchorNode = target.firstElementChild;
                             if (! anchorNode || (anchorNode.tagName !== 'A')) { return; }
 
-                            sectionName = event.target.innerText.trim();
+                            sectionName = target.innerText.trim();
                             sectionLabel = sectionName.toLowerCase();
-                            anchor = anchorNode.name;
+                            anchor = /** @type {HTMLAnchorElement} */ (anchorNode).name;
                         }
                         const url = '' + location.origin + location.pathname + '#' + anchor;
 
@@ -9060,8 +9580,7 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
                         menu.style.top = event.pageY + 'px';
                         
                         event.preventDefault();
-                        return false;
-                    } catch (e) {
+                    } catch {
                         // Something went wrong
                         if (menu) { menu.style.visibility = 'hidden'; }
                     }
@@ -9073,7 +9592,11 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
                 document.addEventListener('mousedown', function (event) {
                     const menu = document.getElementById('mdContextMenu');
                     if (menu) {
-                        for (let node = event.target; node; node = node.parentElement) {
+                        // The walk needs only parentElement, which Element declares, so
+                        // narrowing to Element keeps an SVG target inside the menu
+                        // reachable by it
+                        for (let node = event.target instanceof Element ? event.target : null;
+                             node; node = node.parentElement) {
                             if (node === menu) { return; }
                         }
                         // Clicked off menu, so close it
@@ -9091,9 +9614,12 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
 
             // Close open menus on an outside click or Escape, because <details> toggles
             // itself and ignores dismissal
+            /** @param {Event} [event] */
             function closeMenus(event) {
+                const target = (event && event.target instanceof Node) ? event.target : null;
                 toArray(document.querySelectorAll('[data-layout=menu] details[open]')).forEach(function (details) {
-                    if (! event || ! details.contains(event.target)) { details.open = false; }
+                    // The selector matches only details elements
+                    if (! event || ! details.contains(target)) { /** @type {HTMLDetailsElement} */ (details).open = false; }
                 });
             }
             document.addEventListener('click', closeMenus);
@@ -9109,7 +9635,7 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
             }
 
             // Replace the document. If using MathJax, include the custom Markdeep definitions
-            const longDocument = source.length > 1000;
+            const longDocument = documentText.length > 1000;
             
             // Give the phone its own layout width, so that the grids stack; with a fixed
             // layout viewport, a pane and the article share its pixels
@@ -9166,6 +9692,18 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
                 if (!isIncluded && DEBUG_VIEW_SOURCE_MENU) {
                     initializeSourceView(source);
                 }
+
+                installLinkPreview();
+
+                // Install after the body renders, because this writes color-scheme on the
+                // root element
+                installColorSchemeControl();
+                installPaneInsetMeasurement();
+                installScrollBars();
+
+                // Install after the measurement, which sets the --pane-top that places
+                // the reading line
+                installReadingPositionMark();
             }
 
             // Change the ID of the body, so that CSS can distinguish Markdeep
@@ -9179,19 +9717,6 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
 
             activateScripts(document.body);
 
-            installLinkPreview();
-
-
-            // Install after the body renders, because this writes color-scheme on the
-            // root element
-            installColorSchemeControl();
-            installPaneInsetMeasurement();
-            installScrollBars();
-
-            // Install after the measurement, which sets the --pane-top that places
-            // the reading line
-            installReadingPositionMark();
-
             // A restored position wins over the fragment target
             const restored = restoreRenderedScroll();
             const hashIndex = window.location.href.indexOf('#');
@@ -9200,7 +9725,7 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
                 setTimeout(function () {
                     const anchor = document.getElementsByName(window.location.href.substring(hashIndex + 1));
                     if (anchor.length > 0) { anchor[0].scrollIntoView(); }
-                    if (window.markdeepOptions) (window.markdeepOptions.postRenderCallback || Math.cos)();
+                    if (window.markdeepOptions) { (window.markdeepOptions.postRenderCallback || Math.cos)(); }
                 }, 100);
             } else if (window.markdeepOptions && window.markdeepOptions.postRenderCallback) {
                 // Wait for the DOM to update
@@ -9210,7 +9735,7 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
         };
         
         // Process insert commands, and then run the markdeepProcessor on the document
-        processInsertCommands([document.body], [source], function (nodeArray, sourceArray) {
+        processInsertCommands([document.body], [source], function (_nodeArray, sourceArray) {
             markdeepProcessor(sourceArray && sourceArray[0]);
         });
     };
@@ -9258,12 +9783,9 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
         return headerAnchor(headerArray) + '/def-' + mangledTerm;
     }
 
-    // HTML void elements have no closing tag. Container elements are closed when
-    // they are open at the cut. Every valid tag is kept whole.
-    const TRUNCATE_HTML_VOID = {
-        area:1, base:1, br:1, col:1, embed:1, hr:1, img:1, input:1,
-        link:1, meta:1, param:1, source:1, track:1, wbr:1
-    };
+    // Container elements are closed when they are open at the cut. Every valid tag is
+    // kept whole.
+    /** @type {Record<string, number>} */
     const TRUNCATE_HTML_CONTAINER = {
         a:1, abbr:1, b:1, big:1, cite:1, code:1, del:1, div:1, em:1, i:1, ins:1,
         kbd:1, mark:1, pre:1, q:1, s:1, samp:1, small:1, span:1, strong:1, sub:1,
@@ -9292,7 +9814,9 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
 
         // Clean cut points as [keptEnd, stack snapshot]. Record a cut after content
         // and never right after an opener, so that every closed span has content.
+        /** @type {Array<[number, string[]]>} */
         const candidates = [[0, []]];
+        /** @type {string[]} */
         const stack = [];
         let i = 0;
         const n = text.length;
@@ -9543,8 +10067,11 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
         }
         
         // Pad a cell to width, aligned by halign
+        /** @param {string} text
+            @param {number} width
+            @param {string} halign */
         function padCell(text, width, halign) {
-            if (text.length >= width) return text;
+            if (text.length >= width) { return text; }
             const paddingNeeded = width - text.length;
             if (halign === "left") {
                 return text + " ".repeat(paddingNeeded);
@@ -9654,6 +10181,7 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
 
         // Keep \| escaped in the returned cells, so that the extract, edit, and
         // generateMarkdownTable round trip is lossless
+        /** @param {string} rowText */
         function splitRow(rowText) {
             const parts = splitTableRow(rowText);
             for (let i = 0; i < parts.length; ++i) {
@@ -9662,6 +10190,7 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
             return parts;
         }
 
+        /** @param {string} rowText */
         function isSeparatorRow(rowText) {
             const cells = splitRow(rowText);
             if (cells.length === 0) { return false; }
@@ -9671,6 +10200,7 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
             return true;
         }
 
+        /** @param {string} cellText */
         function alignmentMarker(cellText) {
             const t = cellText.replace(/^\s+|\s+$/g, '');
             const left = t.charAt(0) === ':';
@@ -9684,7 +10214,7 @@ if (! IN_BROWSER || ! window.alreadyProcessedMarkdeep) {
         const captionRe = /^[ \t]*\[Table[ \t]+\[([^\]\n]+)\][ \t]*:([^\]\n]*)\][ \t]*$/gm;
         const matches = [];
         let m;
-        while ((m = captionRe.exec(source)) !== null) {
+        for (m = captionRe.exec(source); m !== null; m = captionRe.exec(source)) {
             if (m[1].replace(/^\s+|\s+$/g, '') === label) {
                 matches.push({ start: m.index, end: m.index + m[0].length });
             }
@@ -9822,13 +10352,12 @@ return undefined;
   situations but confuses syntax highlighting of this source 
   itself in emacs and sometimes also fails at runtime.
 */
-/* BEGIN highlight.js */
 /*!
   Highlight.js v11.11.1 (git: 62f8a60a30)
   (c) 2006-2026 Josh Goebel <hello@joshgoebel.com> and other contributors
   License: BSD-3-Clause
  */
-var hljs=function(){"use strict";function e(n){
+hljs=function(){"use strict";function e(n){
 return n instanceof Map?n.clear=n.delete=n.set=()=>{
 throw Error("map is read-only")}:n instanceof Set&&(n.add=n.clear=n.delete=()=>{
 throw Error("set is read-only")
@@ -11160,7 +11689,6 @@ const n=e.replace("grmr_","").replace("_","-");Ue.registerLanguage(n,ze[e])}
 return Ue}()
 ;"object"==typeof exports&&"undefined"!=typeof module&&(module.exports=hljs);
 hljs.registerAliases("objective-c", {languageName: "objectivec"});
-/* END highlight.js */
 
 // highlight.js assigns itself to module.exports in its last statement, so the
 // renderer's node export follows it.

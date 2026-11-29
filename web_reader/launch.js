@@ -1,5 +1,6 @@
 // Markdeep 2 theme file discovery and launcher
 
+/** @typedef {Window & typeof globalThis & {markdeepFileLoaded: Record<string, boolean>}} LoadedWindow */
 (function () {
     const MAX_DEPTH = 10;
     const query = new URLSearchParams(new URL(/** @type {HTMLScriptElement} */ (document.currentScript).src).search);
@@ -10,8 +11,8 @@
         return;
     }
 
-    window.markdeepFileLoaded ||= {};
-    if (window.markdeepFileLoaded[filename]) { return; }
+    /** @type {LoadedWindow} */ (window).markdeepFileLoaded ||= {};
+    if (/** @type {LoadedWindow} */ (window).markdeepFileLoaded[filename]) { return; }
 
     // Hide the source until the renderer removes every fallback element. With
     // no renderer, show the source again at load.
@@ -50,9 +51,10 @@
     // Maps files to last discovered locations
     const cache = JSON.parse(localStorage.getItem('loadLocalFileLocation') || '{}');
 
+    /** @param {string} resolvedSrc */
     function succeed(resolvedSrc) {
-        window.markdeepFileLoaded[filename] = true;
-        cache[filename] = resolvedSrc;
+        /** @type {LoadedWindow} */ (window).markdeepFileLoaded[/** @type {string} */ (filename)] = true;
+        cache[/** @type {string} */ (filename)] = resolvedSrc;
         localStorage.setItem('loadLocalFileLocation', JSON.stringify(cache));
     }
 
@@ -64,6 +66,7 @@
         }));
     }
 
+    /** @param {string[]} remaining */
     function tryNext(remaining) {
         if (remaining.length === 0) { giveUp(); return; }
 

@@ -20,7 +20,7 @@
             fontFamily: "'Libre Baskerville', serif",
             lineHeight: '2em',
             textAlign: 'left',
-            backgroundImage: `url('${document.currentScript.src.replace(/[^/]*$/, '')}assets/watercolor.jpg')`
+            backgroundImage: `url('${/** @type {HTMLScriptElement} */ (document.currentScript).src.replace(/[^/]*$/, '')}assets/watercolor.jpg')`
         },
 
         h1: {
