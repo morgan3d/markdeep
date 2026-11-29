@@ -514,6 +514,10 @@ contents, .md .tocHeader,
     background: #000;
 }
 
+/* A link scrolls a section to the place below its stuck headings. */
+.md section.h2-section { scroll-margin-top: var(--sticky-top); }
+.md section.h3-section { scroll-margin-top: calc(var(--sticky-top) + var(--h2-sticky-height) - var(--h3-stick-gap) - 8px); }
+
 .md h2 code, .md h3 code { font-family: inherit; line-height: inherit; color: inherit }
 
 .md h4, .md h5, .md h6 {

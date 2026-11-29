@@ -126,6 +126,21 @@
     main_nav: {align: 'right',
                style: {width: 'calc(var(--nav-size) - var(--scrollbar-offset))',
                        paddingLeft: '24px'}},
+
+    // A sticky heading scrolls to its stuck position, so a link to a heading
+    // scrolls its section instead.
+    postRenderCallback: function () {
+        function scrollToLinkedSection() {
+            const id = decodeURIComponent(location.hash.replace(/^#/, ''));
+            const target = (id === '') ? null : document.querySelector(`a.target[name="${CSS.escape(id)}"]`);
+            const section = (target === null) ? null : target.closest('section');
+            if (section !== null) {
+                section.scrollIntoView();
+            }
+        }
+        scrollToLinkedSection();
+        window.addEventListener('hashchange', scrollToLinkedSection);
+    }
 });
 
 // Paint black until the stylesheets load

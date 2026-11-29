@@ -37,4 +37,4 @@
                        borderRightWidth: '1px', borderRightStyle: 'solid', borderRightColor: '#777'}},
 });
 
-document.head.appendChild(Object.assign(document.createElement('script'), {src: document.currentScript.src.replace(/[^/]*$/, 'company-common.js')}));
+document.head.appendChild(Object.assign(document.createElement('script'), {src: /** @type {HTMLScriptElement} */ (document.currentScript).src.replace(/[^/]*$/, 'company-common.js')}));

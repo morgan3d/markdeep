@@ -59,7 +59,7 @@ def mangle_code(text: str) -> str:
         delimiter = match.group(2)
 
         suffix_map = {'(': '-fcn', '[': '-array', '<': '-template'}
-        suffix = suffix_map.get(delimiter, '')
+        suffix = suffix_map[delimiter]
 
         return mangle(identifier) + suffix
     else:
@@ -129,7 +129,7 @@ def split_header_title(text: str) -> dict:
     return {'id': id_prefix, 'title': title.strip(), 'alias': alias}
 
 
-def header_anchor(header_array):
+def header_anchor(header_array: list):
     """
     Anchor of a header from its path of titles as written in the source,
     outermost H2 first, because the H1 is the document title.
@@ -150,7 +150,7 @@ def header_anchor(header_array):
     return '/'.join(processed_headers)
 
 
-def definition_anchor(header_array, term):
+def definition_anchor(header_array: list, term: str):
     """
     Anchor of a definition term under the header path, with code-sensitive
     mangling of the term. Matches markdeep.definitionAnchor() in markdeep2.js:
@@ -193,7 +193,7 @@ _HTML_COMMENT_RE = re.compile(r'<!--[\s\S]*?-->')
 _HTML_TAG_RE = re.compile(r'</?([A-Za-z][A-Za-z0-9]*)[^>]*?(/?)>')
 
 
-def truncate_markdown(text, max_width, suffix="…"):
+def truncate_markdown(text: str, max_width: int, suffix: str = "…"):
     """
     Truncate text to at most max_width characters without splitting Markdeep
     inline markup.
@@ -214,90 +214,10 @@ def truncate_markdown(text, max_width, suffix="…"):
     # content and never right after an opener, so that every closed span has
     # content.
     candidates = [(0, ())]
-    stack = []
-    i, n = 0, len(text)
-    while i < n:
-        ch = text[i]
-
-        # Inside code, an unescaped closing backtick ends the span
-        if stack and stack[-1] == '`':
-            if ch == '`' and text[i - 1] != '\\':
-                stack.pop()
-            i += 1
-            candidates.append((i, tuple(stack)))
-            continue
-
-        # Keep a link or image whole
-        if ch == '!' or ch == '[':
-            atom = _LINK_ATOM_RE.match(text, i)
-            if atom:
-                i = atom.end()
-                candidates.append((i, tuple(stack)))
-                continue
-
-        # Keep an HTML comment or tag whole, and track container tags to close
-        if ch == '<':
-            comment = _HTML_COMMENT_RE.match(text, i)
-            if comment:
-                i = comment.end()
-                candidates.append((i, tuple(stack)))
-                continue
-            tag = _HTML_TAG_RE.match(text, i)
-            if tag:
-                name = tag.group(1).lower()
-                is_close = tag.group(0)[1] == '/'
-                is_self_close = tag.group(2) == '/'
-                i = tag.end()
-                if is_close:
-                    if stack and stack[-1] == '</' + name + '>':
-                        stack.pop()
-                    candidates.append((i, tuple(stack)))
-                elif name in _HTML_CONTAINER and not is_self_close:
-                    # Record a cut only after content, as for the delimiters
-                    stack.append('</' + name + '>')
-                else:
-                    # Void, self-closing, or unknown tag: keep it whole
-                    candidates.append((i, tuple(stack)))
-                continue
-            # Treat a lone '<' as plain text
-
-        # Open code
-        if ch == '`' and (i == 0 or text[i - 1] != '\\'):
-            stack.append('`')
-            i += 1
-            continue
-
-        # Stage directions.
-        if text.startswith('((', i):
-            stack.append('))')
-            i += 2
-            continue
-        if text.startswith('))', i) and stack and stack[-1] == '))':
-            stack.pop()
-            i += 2
-            candidates.append((i, tuple(stack)))
-            continue
-
-        # Strong and emphasis, longest delimiter first. Open only before a
-        # character that is neither space nor the delimiter, as markdeep's
-        # flanking rule does, so that "2 * 3" stays literal.
-        delim = next((d for d in _TOGGLE_DELIMS if text.startswith(d, i)), None)
-        if delim:
-            j = i + len(delim)
-            if stack and stack[-1] == delim:
-                stack.pop()
-                i = j
-                candidates.append((i, tuple(stack)))
-                continue
-            if j < n and text[j] not in ' \t\n' and text[j] != delim[0]:
-                stack.append(delim)
-                i = j
-                continue
-            # Treat an invalid delimiter as plain text
-
-        # Plain content character
-        i += 1
-        candidates.append((i, tuple(stack)))
+    stack: list = []
+    i = 0
+    while i < len(text):
+        i = _scan_step(text, i, stack, candidates)
 
     # Pick the longest prefix whose closed, suffixed form fits max_width.
     best = suffix[:max_width]
@@ -314,7 +234,158 @@ def truncate_markdown(text, max_width, suffix="…"):
     return best
 
 
-def generate_markdown_table(rows, caption="", outer_border=False, padding=True, truncate_suffix="…"):
+def _scan_html(text: str, i: int, stack: list, candidates: list) -> int | None:
+    """Advance past the HTML comment or tag at text[i], recording a cut point after a whole
+    unit and pushing a container tag's closer; None when text[i] starts neither."""
+    comment = _HTML_COMMENT_RE.match(text, i)
+    if comment:
+        candidates.append((comment.end(), tuple(stack)))
+        return comment.end()
+    tag = _HTML_TAG_RE.match(text, i)
+    if not tag:
+        return None
+    name = tag.group(1).lower()
+    if tag.group(0)[1] == '/':
+        if stack and stack[-1] == '</' + name + '>':
+            stack.pop()
+    elif name in _HTML_CONTAINER and tag.group(2) != '/':
+        # Record a cut only after content, as for the delimiters
+        stack.append('</' + name + '>')
+        return tag.end()
+    candidates.append((tag.end(), tuple(stack)))
+    return tag.end()
+
+
+def _scan_toggle(text: str, i: int, stack: list, candidates: list) -> int | None:
+    """Advance past the strong or emphasis delimiter at text[i]. Open only before a character
+    that is neither space nor the delimiter, as markdeep's flanking rule does, so that "2 * 3"
+    stays literal; None when text[i] is plain text."""
+    delim = next((d for d in _TOGGLE_DELIMS if text.startswith(d, i)), None)
+    if not delim:
+        return None
+    j = i + len(delim)
+    if stack and stack[-1] == delim:
+        stack.pop()
+        candidates.append((j, tuple(stack)))
+        return j
+    if j < len(text) and text[j] not in ' \t\n' and text[j] != delim[0]:
+        stack.append(delim)
+        return j
+    return None
+
+
+def _scan_step(text: str, i: int, stack: list, candidates: list) -> int:
+    """Consume the unit at text[i] for truncate_markdown, update stack and candidates, and
+    return the index after it."""
+    ch = text[i]
+
+    # Inside code, an unescaped closing backtick ends the span
+    if stack and stack[-1] == '`':
+        if ch == '`' and text[i - 1] != '\\':
+            stack.pop()
+        candidates.append((i + 1, tuple(stack)))
+        return i + 1
+
+    # Keep a link or image whole
+    if ch == '!' or ch == '[':
+        atom = _LINK_ATOM_RE.match(text, i)
+        if atom:
+            candidates.append((atom.end(), tuple(stack)))
+            return atom.end()
+
+    # Keep an HTML comment or tag whole; a lone '<' is plain text
+    if ch == '<':
+        end = _scan_html(text, i, stack, candidates)
+        if end is not None:
+            return end
+
+    # Open code
+    if ch == '`' and (i == 0 or text[i - 1] != '\\'):
+        stack.append('`')
+        return i + 1
+
+    # Stage directions
+    if text.startswith('((', i):
+        stack.append('))')
+        return i + 2
+    if text.startswith('))', i) and stack and stack[-1] == '))':
+        stack.pop()
+        candidates.append((i + 2, tuple(stack)))
+        return i + 2
+
+    end = _scan_toggle(text, i, stack, candidates)
+    if end is not None:
+        return end
+
+    # Plain content character
+    candidates.append((i + 1, tuple(stack)))
+    return i + 1
+
+
+def _column_specs(header_row: list) -> list:
+    """One dict per header cell with its text, max_width, min_width, and halign."""
+    specs = []
+    for cell in header_row:
+        if cell is None:
+            raise ValueError("None values not allowed (clean data before calling)")
+        if isinstance(cell, dict):
+            specs.append({
+                "value": str(cell["value"]),
+                "max_width": cell.get("max_width"),
+                "min_width": cell.get("min_width", 0),
+                "halign": cell.get("halign")
+            })
+        else:
+            specs.append({"value": str(cell), "max_width": None, "min_width": 0, "halign": None})
+    return specs
+
+
+def _row_texts(row_idx: int, row: list, col_specs: list, truncate_suffix: str):
+    """(cell texts, whether any cell has a line break) of one row, with newlines as <br>, each cell
+    cut to its column's max_width, and empty cells added up to the header's width."""
+    if len(row) > len(col_specs):
+        raise ValueError(f"Row {row_idx} has {len(row)} cols, but header has {len(col_specs)}")
+    texts, has_br = [], False
+    for col_idx, cell in enumerate(row):
+        if cell is None:
+            raise ValueError("None values not allowed (clean data before calling)")
+        if row_idx == 0:
+            text = col_specs[col_idx]["value"]
+        else:
+            text = str(cell["value"] if isinstance(cell, dict) else cell)
+        text = text.replace('\n', '<br>')
+        has_br = has_br or '<br>' in text
+        max_width = col_specs[col_idx]["max_width"]
+        texts.append(text if max_width is None else truncate_markdown(text, max_width, truncate_suffix))
+    return texts + [""] * (len(col_specs) - len(texts)), has_br
+
+
+def _separator_cell(halign: str | None, width: int) -> str:
+    """The cell of the separator row for halign: a colon marks each aligned edge."""
+    if halign == "left":
+        return ":" + "-" * (width - 1) if width > 1 else "-"
+    if halign == "right":
+        return "-" * (width - 1) + ":" if width > 1 else "-"
+    if halign == "center":
+        return ":" + "-" * (width - 2) + ":" if width > 2 else "-"
+    return "-" * width
+
+
+def _separator_line(col_specs: list, col_widths: list, padding: bool, outer_border: bool) -> str:
+    """The separator row. It joins cells with "|" and the other rows with " | ", so each edge
+    cell is 1 wider and each inner cell 2 wider to line up the pipes."""
+    last = len(col_specs) - 1
+    cells = []
+    for col_idx, spec in enumerate(col_specs):
+        base_width = col_widths[col_idx] if padding else 3
+        width = base_width + (0 if last == 0 else 1 if col_idx in (0, last) else 2)
+        cells.append(_separator_cell(spec["halign"], width))
+    line = "|".join(cells).rstrip()
+    return "|" + line + "|" if outer_border else line
+
+
+def generate_markdown_table(rows: list, caption: str = "", outer_border: bool = False, padding: bool = True,
+                            truncate_suffix: str = "…"):
     """
     Markdown table text for rows. rows[0] is the header row; each header cell
     is a value or a dict {"value", "max_width", "min_width", "halign"}, with
@@ -328,140 +399,23 @@ def generate_markdown_table(rows, caption="", outer_border=False, padding=True, 
     """
     if not rows:
         raise ValueError("rows cannot be empty")
-    
-    # Column specs from the header row
-    header_row = rows[0]
-    col_specs = []
-    for cell in header_row:
-        if cell is None:
-            raise ValueError("None values not allowed (clean data before calling)")
-        if isinstance(cell, dict):
-            col_specs.append({
-                "value": str(cell.get("value", "")),
-                "max_width": cell.get("max_width"),
-                "min_width": cell.get("min_width", 0),
-                "halign": cell.get("halign")
-            })
-        else:
-            col_specs.append({
-                "value": str(cell),
-                "max_width": None,
-                "min_width": 0,
-                "halign": None
-            })
-    
-    num_cols = len(col_specs)
-    
-    # Convert all rows to string values, validate, and apply truncation
-    processed_rows = []
-    for row_idx, row in enumerate(rows):
-        if len(row) > num_cols:
-            raise ValueError(f"Row {row_idx} has {len(row)} cols, but header has {num_cols}")
-        
-        processed_row = []
-        row_has_br = False
-        for col_idx, cell in enumerate(row):
-            if cell is None:
-                raise ValueError("None values not allowed (clean data before calling)")
-            
-            if row_idx == 0:
-                cell_str = col_specs[col_idx]["value"]
-            elif isinstance(cell, dict):
-                cell_str = str(cell.get("value", ""))
-            else:
-                cell_str = str(cell)
-            
-            if '\n' in cell_str:
-                cell_str = cell_str.replace('\n', '<br>')
-            
-            if '<br>' in cell_str:
-                row_has_br = True
-            
-            if col_idx < len(col_specs):
-                max_w = col_specs[col_idx]["max_width"]
-                if max_w is not None:
-                    cell_str = truncate_markdown(cell_str, max_w, truncate_suffix)
-            
-            processed_row.append(cell_str)
-        
-        while len(processed_row) < num_cols:
-            processed_row.append("")
-        
-        processed_rows.append((processed_row, row_has_br))
-    
-    # Column widths
+    col_specs = _column_specs(rows[0])
+    processed = [_row_texts(row_idx, row, col_specs, truncate_suffix) for row_idx, row in enumerate(rows)]
     col_widths = [spec["min_width"] for spec in col_specs]
     if padding:
-        for processed_row, row_has_br in processed_rows:
-            if not row_has_br:  # leave a row with <br> unpadded
-                for col_idx, cell in enumerate(processed_row):
-                    col_widths[col_idx] = max(col_widths[col_idx], len(cell))
-    
-    lines = []
-    
-    # Header row
-    header_cells = []
-    for col_idx, (cell, _) in enumerate([(processed_rows[0][0][i], False) for i in range(num_cols)]):
-        cell = processed_rows[0][0][col_idx]
-        if padding:
-            cell = _pad_cell(cell, col_widths[col_idx], col_specs[col_idx]["halign"])
-        header_cells.append(cell)
-    
-    header_line = " | ".join(header_cells).rstrip()
-    if outer_border:
-        header_line = "| " + header_line + " |"
-    lines.append(header_line)
-    
-    # Separator row. It joins cells with "|" and the other rows with " | ", so
-    # widen each edge cell by 1 and each inner cell by 2 to line up the pipes.
-    sep_cells = []
-    num_sep_cols = len(col_specs)
-    for col_idx, spec in enumerate(col_specs):
-        base_width = col_widths[col_idx] if padding else 3
-        if num_sep_cols == 1:
-            width = base_width
-        elif col_idx == 0:
-            width = base_width + 1
-        elif col_idx == num_sep_cols - 1:
-            width = base_width + 1
-        else:
-            width = base_width + 2
-        
-        halign = spec["halign"]
-        if halign == "left":
-            sep = ":" + "-" * (width - 1) if width > 1 else "-"
-        elif halign == "right":
-            sep = "-" * (width - 1) + ":" if width > 1 else "-"
-        elif halign == "center":
-            sep = ":" + "-" * (width - 2) + ":" if width > 2 else ":-:" if width >= 3 else "-"
-        else:
-            sep = "-" * width
-        sep_cells.append(sep)
-    
-    sep_line = "|".join(sep_cells).rstrip()
-    if outer_border:
-        sep_line = "|" + sep_line + "|"
-    lines.append(sep_line)
-    
-    # Data rows
-    for row_idx, (processed_row, row_has_br) in enumerate(processed_rows[1:], start=1):
-        row_cells = []
-        for col_idx, cell in enumerate(processed_row):
-            if padding and not row_has_br:
-                cell = _pad_cell(cell, col_widths[col_idx], col_specs[col_idx]["halign"])
-            row_cells.append(cell)
-        
-        row_line = " | ".join(row_cells).rstrip()
-        if outer_border:
-            row_line = "| " + row_line + " |"
-        lines.append(row_line)
-    
-    result = "\n".join(lines)
-    
-    if caption:
-        result += "\n" + caption
-    
-    return result
+        for texts, has_br in processed:
+            if not has_br:  # leave a row with <br> unpadded
+                col_widths = [max(width, len(text)) for width, text in zip(col_widths, texts)]
+
+    def row_line(texts: list, pad: bool) -> str:
+        cells = [_pad_cell(text, col_widths[col_idx], col_specs[col_idx]["halign"])
+                 for col_idx, text in enumerate(texts)] if pad else texts
+        line = " | ".join(cells).rstrip()
+        return "| " + line + " |" if outer_border else line
+
+    lines = [row_line(processed[0][0], padding), _separator_line(col_specs, col_widths, padding, outer_border)]
+    lines += [row_line(texts, padding and not has_br) for texts, has_br in processed[1:]]
+    return "\n".join(lines) + ("\n" + caption if caption else "")
 
 
 _TABLE_CAPTION_RE = re.compile(
@@ -475,7 +429,7 @@ class TableExtractError(ValueError):
     """Raised by extract_table when the requested table cannot be returned."""
 
 
-def _split_row(row_text):
+def _split_row(row_text: str):
     """Cells of a Markdeep table row, split on '|' after one leading and one
     trailing border bar are removed."""
     text = row_text.strip()
@@ -486,7 +440,7 @@ def _split_row(row_text):
     return [cell.strip() for cell in text.split('|')]
 
 
-def _is_separator_row(row_text):
+def _is_separator_row(row_text: str):
     """True iff every '|'-separated cell in row_text is an alignment marker."""
     cells = _split_row(row_text)
     if not cells:
@@ -494,7 +448,7 @@ def _is_separator_row(row_text):
     return all(_SEPARATOR_CELL_RE.match(cell) for cell in cells)
 
 
-def _alignment_marker(cell_text):
+def _alignment_marker(cell_text: str):
     """Map ':---:', '---:', ':---', '---' → 'C', 'R', 'L', 'X'."""
     text = cell_text.strip()
     left = text.startswith(':')
@@ -506,6 +460,42 @@ def _alignment_marker(cell_text):
     if left:
         return 'L'
     return 'X'
+
+
+def _caption_match(source: str, label: str) -> re.Match:
+    """Caption match of `[Table [label]: ...]` in source; raises TableExtractError unless there is exactly one."""
+    matches = [m for m in _TABLE_CAPTION_RE.finditer(source) if m.group('label').strip() == label]
+    if not matches:
+        raise TableExtractError(f"Table label not found: [{label}]")
+    if len(matches) > 1:
+        raise TableExtractError(f"Table label appears more than once: [{label}]")
+    return matches[0]
+
+
+def _separator_index(lines: list, caption_line_idx: int) -> int | None:
+    """Index of the separator row above the caption line, searching up to the first blank line, or None."""
+    for idx in range(caption_line_idx - 1, -1, -1):
+        if not lines[idx].strip():
+            return None
+        if _is_separator_row(lines[idx]):
+            return idx
+    return None
+
+
+def _data_rows(lines: list, separator_idx: int, caption_line_idx: int, header_width: int, label: str) -> list:
+    """Cell lists of the rows below the separator, up to a blank line or the caption, each padded
+    with empty cells to header_width."""
+    data = []
+    for idx in range(separator_idx + 1, caption_line_idx):
+        if not lines[idx].strip():
+            break
+        cells = _split_row(lines[idx])
+        if len(cells) > header_width:
+            raise TableExtractError(
+                f"Table [{label}] data row {idx - separator_idx} has {len(cells)} cells but header has {header_width}"
+            )
+        data.append(cells + [''] * (header_width - len(cells)))
+    return data
 
 
 def extract_table(source: str, label: str) -> dict:
@@ -520,95 +510,40 @@ def extract_table(source: str, label: str) -> dict:
     Raises TableExtractError when the label is absent, appears more than once,
     or is not below a well-formed table.
     """
-    matches = [m for m in _TABLE_CAPTION_RE.finditer(source)
-               if m.group('label').strip() == label]
-    if not matches:
-        raise TableExtractError(f"Table label not found: [{label}]")
-    if len(matches) > 1:
-        raise TableExtractError(f"Table label appears more than once: [{label}]")
-    match = matches[0]
-
-    caption_start = match.start()
-    caption_text = source[caption_start:match.end()].strip()
-    if caption_text.startswith('['):
-        caption_text = caption_text[1:]
-    if caption_text.endswith(']'):
-        caption_text = caption_text[:-1]
-    caption_text = caption_text.strip()
-
+    match = _caption_match(source, label)
+    caption_text = match.group(0).strip().removeprefix('[').removesuffix(']').strip()
     lines = source.split('\n')
-    line_offsets = [0]
-    for line in lines[:-1]:
-        line_offsets.append(line_offsets[-1] + len(line) + 1)
-
-    caption_line_idx = source.count('\n', 0, caption_start)
-
-    separator_idx = None
-    for idx in range(caption_line_idx - 1, -1, -1):
-        line = lines[idx]
-        if not line.strip():
-            break
-        if _is_separator_row(line):
-            separator_idx = idx
-            break
-
+    caption_line_idx = source.count('\n', 0, match.start())
+    separator_idx = _separator_index(lines, caption_line_idx)
     if separator_idx is None or separator_idx < 1:
-        raise TableExtractError(
-            f"Label [{label}] is not adjacent to a parseable table"
-        )
+        raise TableExtractError(f"Label [{label}] is not adjacent to a parseable table")
 
     header_idx = separator_idx - 1
-    header_line = lines[header_idx]
-    if not header_line.strip() or '|' not in header_line:
-        raise TableExtractError(
-            f"Label [{label}] is not adjacent to a parseable table "
-            f"(no header row above separator)"
-        )
-
-    header_row = _split_row(header_line)
+    if not lines[header_idx].strip() or '|' not in lines[header_idx]:
+        raise TableExtractError(f"Label [{label}] is not adjacent to a parseable table (no header row above separator)")
+    header_row = _split_row(lines[header_idx])
     sep_cells = _split_row(lines[separator_idx])
     if len(sep_cells) != len(header_row):
         raise TableExtractError(
-            f"Table [{label}] header has {len(header_row)} cells but "
-            f"alignment row has {len(sep_cells)}"
+            f"Table [{label}] header has {len(header_row)} cells but alignment row has {len(sep_cells)}"
         )
-    align_row = [_alignment_marker(c) for c in sep_cells]
 
-    data = []
-    for idx in range(separator_idx + 1, caption_line_idx):
-        line = lines[idx]
-        if not line.strip():
-            break
-        cells = _split_row(line)
-        if len(cells) > len(header_row):
-            raise TableExtractError(
-                f"Table [{label}] data row {idx - separator_idx} has "
-                f"{len(cells)} cells but header has {len(header_row)}"
-            )
-        if len(cells) < len(header_row):
-            cells = cells + [''] * (len(header_row) - len(cells))
-        data.append(cells)
-
-    line_start = header_idx
-    line_length = caption_line_idx - header_idx + 1
-    char_start = line_offsets[header_idx]
-    caption_line_end = line_offsets[caption_line_idx] + len(lines[caption_line_idx])
-    char_length = caption_line_end - char_start
-
+    char_start = sum(len(line) + 1 for line in lines[:header_idx])
+    caption_line_end = sum(len(line) + 1 for line in lines[:caption_line_idx]) + len(lines[caption_line_idx])
     return {
         'caption': caption_text,
         'id': label,
         'header_row': header_row,
-        'align_row': align_row,
-        'data': data,
-        'line_start': line_start,
-        'line_length': line_length,
+        'align_row': [_alignment_marker(cell) for cell in sep_cells],
+        'data': _data_rows(lines, separator_idx, caption_line_idx, len(header_row), label),
+        'line_start': header_idx,
+        'line_length': caption_line_idx - header_idx + 1,
         'char_start': char_start,
-        'char_length': char_length,
+        'char_length': caption_line_end - char_start,
     }
 
 
-def _pad_cell(text, width, halign):
+def _pad_cell(text: str, width: int, halign: str | None):
     """Pad text with spaces to width for halign. None pads on the right."""
     if len(text) >= width:
         return text
